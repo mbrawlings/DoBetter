@@ -29,6 +29,21 @@ export function realmLabel(realm: Realm): string {
   }
 }
 
+export function realmIcon(realm: Realm): string {
+  switch (realm) {
+    case 'home':
+      return 'home-outline';
+    case 'vehicle':
+      return 'car-outline';
+    case 'trailer':
+      return 'truck-trailer';
+    default: {
+      const _exhaustive: never = realm;
+      return _exhaustive;
+    }
+  }
+}
+
 export function descendantIds(assetId: string, assets: Asset[]): string[] {
   const children = new Map<string, string[]>();
   for (const asset of assets) {

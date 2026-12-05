@@ -21,6 +21,7 @@ import { MoveDirection, moveItem } from '../utils/procedure';
 const TITLE_MAX = 200;
 const LINE_MAX = 500;
 const LINE_HEIGHT = 22;
+const HISTORY_PREVIEW = 5;
 
 type TextLine = { key: string; text: string };
 type PartLine = { key: string; name: string; quantity: string };
@@ -126,6 +127,7 @@ export default function ProcedureFormScreen({ navigation }: any) {
     id: string;
     date?: string | null;
     cost?: number | null;
+    note?: string | null;
     meter?: { unit: string; value: number } | null;
   }[] = logsData?.logs ?? [];
 
@@ -152,6 +154,7 @@ export default function ProcedureFormScreen({ navigation }: any) {
   const [deleting, setDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
   const [logTarget, setLogTarget] = React.useState<{ procedureId: string; id?: string } | null>(null);
+  const [showAllLogs, setShowAllLogs] = React.useState(false);
 
   React.useEffect(() => {
     if (!procedure || hydrated) return;
@@ -477,25 +480,41 @@ export default function ProcedureFormScreen({ navigation }: any) {
             <SectionLabel
               action={{ label: 'Add', onPress: () => setLogTarget({ procedureId }) }}
             >
-              Last done
+              {procedureLogs.length > 0 ? `History · ${procedureLogs.length}` : 'History'}
             </SectionLabel>
-            {procedureLogs[0] ? (
+            {procedureLogs.length > 0 ? (
               <View style={styles.group}>
-                <Pressable
-                  onPress={() => setLogTarget({ procedureId, id: procedureLogs[0].id })}
-                  style={styles.logRow}
-                >
-                  <Text style={styles.logLabel}>
-                    {[
-                      formatHumanDate(procedureLogs[0].date ?? ''),
-                      formatCost(procedureLogs[0].cost),
-                      formatMeter(procedureLogs[0].meter),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') || 'Log'}
-                  </Text>
-                  <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                </Pressable>
+                {(showAllLogs ? procedureLogs : procedureLogs.slice(0, HISTORY_PREVIEW)).map((log, index) => {
+                  const facts = [formatCost(log.cost), formatMeter(log.meter)].filter(Boolean).join(' · ');
+                  const logNote = log.note?.trim();
+                  return (
+                    <View key={log.id}>
+                      {index > 0 ? <View style={styles.dividerLine} /> : null}
+                      <Pressable onPress={() => setLogTarget({ procedureId, id: log.id })} style={styles.logRow}>
+                        <View style={styles.logBody}>
+                          <Text style={styles.logDate}>{formatHumanDate(log.date ?? '') || 'Undated'}</Text>
+                          {logNote ? (
+                            <Text style={styles.logNote} numberOfLines={1}>
+                              {logNote}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {facts ? <Text style={styles.logFacts}>{facts}</Text> : null}
+                        <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+                {procedureLogs.length > HISTORY_PREVIEW ? (
+                  <>
+                    <View style={styles.dividerLine} />
+                    <Pressable onPress={() => setShowAllLogs((value) => !value)} style={styles.showMore}>
+                      <Text style={styles.showMoreLabel}>
+                        {showAllLogs ? 'Show less' : `Show all ${procedureLogs.length}`}
+                      </Text>
+                    </Pressable>
+                  </>
+                ) : null}
               </View>
             ) : (
               <Text style={styles.emptyLogs}>Not logged yet.</Text>
@@ -661,11 +680,43 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: 16,
   },
-  logLabel: {
+  dividerLine: {
+    height: 1,
+    backgroundColor: colorsLight.border,
+    marginLeft: 16,
+  },
+  logBody: {
     flex: 1,
-    fontFamily: fontFamily.regular,
+    minWidth: 0,
+    gap: 2,
+  },
+  logDate: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
     fontSize: 15,
     color: colorsLight.text,
+  },
+  logNote: {
+    fontFamily: fontFamily.regular,
+    fontSize: 13,
+    color: colorsLight.textMuted,
+  },
+  logFacts: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 13,
+    color: colorsLight.textMuted,
+    textAlign: 'right',
+  },
+  showMore: {
+    paddingVertical: 11,
+    paddingHorizontal: 16,
+  },
+  showMoreLabel: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 14,
+    color: colorsLight.primary,
   },
   actions: {
     flexDirection: 'row',

@@ -15,12 +15,13 @@ import ModeSwitch, { AppMode } from '../components/ModeSwitch';
 import { ActionFab, NavBar, NavIconAction, PrimaryButton, SectionLabel } from '../components/ui';
 import { ASSETS_QUERY, UPDATE_ASSET_MUTATION } from '../graphql/operations';
 import { usePersistedState } from '../hooks/usePersistedState';
-import { colorsLight, fontFamily, radius } from '../theme/theme';
+import { colorsLight, fontFamily, radius, shadows } from '../theme/theme';
 import {
   Asset,
   DisplayRow,
   groupAssets,
   isRealm,
+  realmIcon,
   realmLabel,
 } from '../utils/asset';
 
@@ -91,6 +92,106 @@ function rowSubtitle(row: DisplayRow): string {
   if (row.parentName) return row.parentName;
   if (row.depth === 0) return realmLabel(row.asset.realm);
   return '';
+}
+
+function countLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+type AssetCard = { top: DisplayRow; nested: DisplayRow[] };
+
+// groupAssets emits a depth-first walk, so each depth-0 row starts a new card.
+function toCards(rows: DisplayRow[]): AssetCard[] {
+  const cards: AssetCard[] = [];
+  for (const row of rows) {
+    const last = cards[cards.length - 1];
+    if (row.depth === 0 || !last) cards.push({ top: row, nested: [] });
+    else last.nested.push(row);
+  }
+  return cards;
+}
+
+const ROW_PAD = 16;
+const BADGE_SIZE = 36;
+const BADGE_GAP = 12;
+// Where a top row's name starts; first-level components line up with it.
+const TOP_TEXT_INSET = ROW_PAD + BADGE_SIZE + BADGE_GAP;
+const BRANCH_STEP = 20;
+
+// Depth 1 aligns with the parent's name. Deeper rows hang a branch arrow under their parent's name.
+function nestedIndent(depth: number): number {
+  return TOP_TEXT_INSET + Math.max(0, depth - 2) * BRANCH_STEP;
+}
+
+function FavoriteToggle({ favorite, size, onPress }: { favorite: boolean; size: number; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={favorite ? 'Remove favorite' : 'Favorite'}
+    >
+      <Icon
+        source={favorite ? 'star' : 'star-outline'}
+        size={size}
+        color={favorite ? colorsLight.primary : colorsLight.textFaint}
+      />
+    </Pressable>
+  );
+}
+
+type RowProps = {
+  row: DisplayRow;
+  onPress: () => void;
+  onToggleFavorite: () => void;
+};
+
+function TopRow({ row, subtitle, onPress, onToggleFavorite }: RowProps & { subtitle: string }) {
+  return (
+    <View style={styles.topRow}>
+      <Pressable
+        onPress={onPress}
+        style={styles.rowMain}
+        accessibilityRole="button"
+        accessibilityLabel={row.asset.name}
+      >
+        <View style={styles.realmBadge}>
+          <Icon source={realmIcon(row.asset.realm)} size={20} color={colorsLight.primary} />
+        </View>
+        <View style={styles.rowBody}>
+          <Text style={styles.topName} numberOfLines={2}>
+            {row.asset.name}
+          </Text>
+          {subtitle ? (
+            <Text style={styles.rowSubtitle} numberOfLines={1}>
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+      </Pressable>
+      <FavoriteToggle favorite={row.asset.favorite} size={20} onPress={onToggleFavorite} />
+    </View>
+  );
+}
+
+function NestedRow({ row, onPress, onToggleFavorite }: RowProps) {
+  const deep = row.depth >= 2;
+  return (
+    <View style={[styles.nestedRow, { paddingLeft: nestedIndent(row.depth) }]}>
+      <Pressable
+        onPress={onPress}
+        style={styles.rowMain}
+        accessibilityRole="button"
+        accessibilityLabel={row.asset.name}
+      >
+        {deep ? <Icon source="subdirectory-arrow-right" size={14} color={colorsLight.textFaint} /> : null}
+        <Text style={[styles.nestedName, deep ? styles.nestedNameDeep : null]} numberOfLines={2}>
+          {row.asset.name}
+        </Text>
+      </Pressable>
+      <FavoriteToggle favorite={row.asset.favorite} size={18} onPress={onToggleFavorite} />
+    </View>
+  );
 }
 
 export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: AppMode) => void }) {
@@ -262,45 +363,59 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
                 </Text>
               </View>
             ) : (
-              <View style={styles.listGroup}>
-                {rows.map((row, index) => {
-                  const last = index === rows.length - 1;
-                  const subtitle = rowSubtitle(row);
-                  return (
-                    <View
-                      key={row.asset.id}
-                      style={[styles.row, { paddingLeft: 16 + row.depth * 18 }, last ? null : styles.rowDivider]}
-                    >
-                      <Pressable
-                        onPress={() => gotoAsset(row.asset.id)}
-                        style={styles.rowMain}
-                        accessibilityRole="button"
-                        accessibilityLabel={row.asset.name}
-                      >
-                        <View style={styles.rowBody}>
-                          <Text style={styles.rowName}>{row.asset.name}</Text>
-                          {subtitle ? (
-                            <Text style={styles.rowSubtitle} numberOfLines={1}>
-                              {subtitle}
-                            </Text>
-                          ) : null}
-                        </View>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => toggleFavorite(row.asset)}
-                        hitSlop={8}
-                        accessibilityRole="button"
-                        accessibilityLabel={row.asset.favorite ? 'Remove favorite' : 'Favorite'}
-                      >
-                        <Icon
-                          source={row.asset.favorite ? 'star' : 'star-outline'}
-                          size={20}
-                          color={row.asset.favorite ? colorsLight.primary : colorsLight.textFaint}
+              <View style={styles.cardStack}>
+                {q ? (
+                  // Search results: one flat card, each row shows where it lives.
+                  <View style={styles.card}>
+                    {rows.map((row, index) => (
+                      <View key={row.asset.id}>
+                        {index > 0 ? <View style={[styles.divider, { marginLeft: TOP_TEXT_INSET }]} /> : null}
+                        <TopRow
+                          row={row}
+                          subtitle={rowSubtitle(row)}
+                          onPress={() => gotoAsset(row.asset.id)}
+                          onToggleFavorite={() => toggleFavorite(row.asset)}
                         />
-                      </Pressable>
-                    </View>
-                  );
-                })}
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  // Tree: one card per top-level asset, components in a recessed well below it.
+                  toCards(rows).map((card) => {
+                    const subtitle = [
+                      rowSubtitle(card.top),
+                      card.nested.length > 0 ? countLabel(card.nested.length, 'component', 'components') : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
+                    return (
+                      <View key={card.top.asset.id} style={styles.card}>
+                        <TopRow
+                          row={card.top}
+                          subtitle={subtitle}
+                          onPress={() => gotoAsset(card.top.asset.id)}
+                          onToggleFavorite={() => toggleFavorite(card.top.asset)}
+                        />
+                        {card.nested.length > 0 ? (
+                          <View style={styles.well}>
+                            {card.nested.map((row, index) => (
+                              <View key={row.asset.id}>
+                                {index > 0 ? (
+                                  <View style={[styles.divider, { marginLeft: nestedIndent(row.depth) }]} />
+                                ) : null}
+                                <NestedRow
+                                  row={row}
+                                  onPress={() => gotoAsset(row.asset.id)}
+                                  onToggleFavorite={() => toggleFavorite(row.asset)}
+                                />
+                              </View>
+                            ))}
+                          </View>
+                        ) : null}
+                      </View>
+                    );
+                  })
+                )}
               </View>
             )}
           </>
@@ -389,39 +504,66 @@ const styles = StyleSheet.create({
     fontSize: 13,
     includeFontPadding: false,
   },
-  listGroup: {
+  cardStack: {
     marginHorizontal: 16,
+    gap: 10,
+  },
+  card: {
     backgroundColor: colorsLight.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colorsLight.border,
     overflow: 'hidden',
+    ...shadows.card,
   },
-  row: {
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     paddingVertical: 12,
-    paddingRight: 16,
+    paddingHorizontal: ROW_PAD,
   },
-  rowDivider: {
-    borderBottomWidth: 1,
-    borderBottomColor: colorsLight.border,
+  realmBadge: {
+    width: BADGE_SIZE,
+    height: BADGE_SIZE,
+    borderRadius: 10,
+    backgroundColor: colorsLight.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  well: {
+    backgroundColor: colorsLight.bg,
+    borderTopWidth: 1,
+    borderTopColor: colorsLight.border,
+  },
+  nestedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 10,
+    paddingRight: ROW_PAD,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: colorsLight.border,
   },
   rowMain: {
     flex: 1,
     minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: BADGE_GAP,
   },
   rowBody: {
     flex: 1,
     minWidth: 0,
   },
-  rowName: {
+  topName: {
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
-    fontSize: 15,
+    fontSize: 16,
     color: colorsLight.text,
-    letterSpacing: -0.1,
+    letterSpacing: -0.2,
     includeFontPadding: false,
   },
   rowSubtitle: {
@@ -429,8 +571,23 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     fontSize: 13,
     color: colorsLight.textMuted,
-    marginTop: 1,
+    marginTop: 2,
     includeFontPadding: false,
+  },
+  nestedName: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 15,
+    color: colorsLight.text,
+    includeFontPadding: false,
+  },
+  nestedNameDeep: {
+    fontFamily: fontFamily.regular,
+    fontWeight: '400',
+    fontSize: 14,
+    color: colorsLight.textMuted,
   },
   center: {
     flex: 1,
