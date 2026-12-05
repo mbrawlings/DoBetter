@@ -683,7 +683,6 @@ const styles = StyleSheet.create({
   dividerLine: {
     height: 1,
     backgroundColor: colorsLight.border,
-    marginLeft: 16,
   },
   logBody: {
     flex: 1,

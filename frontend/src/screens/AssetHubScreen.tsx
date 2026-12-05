@@ -70,27 +70,22 @@ function sumCost(logs: readonly LogRow[]): number {
 }
 
 const ROW_PAD = 16;
-const BADGE_SIZE = 32;
-const BADGE_GAP = 12;
-// Text column for rows that lead with a 32pt badge; dividers and nested rows line up with it.
-const BADGE_TEXT_INSET = ROW_PAD + BADGE_SIZE + BADGE_GAP;
+// Every row's icon mirrors the People list avatar (40pt, 14pt gap), so all text on the page shares one column.
+const BADGE = 40;
+const BADGE_GAP = 14;
+const TEXT_INSET = ROW_PAD + BADGE + BADGE_GAP;
 
-function EmptyBox({ label, hint, onPress }: { label: string; hint?: string; onPress?: () => void }) {
-  const body = (
-    <>
-      <View style={styles.emptyLine}>
-        {onPress ? <Icon source="plus" size={16} color={colorsLight.primary} /> : null}
-        <Text style={[styles.emptyLabel, onPress ? styles.emptyLabelAction : null]}>{label}</Text>
-      </View>
-      {hint ? <Text style={styles.emptyHint}>{hint}</Text> : null}
-    </>
-  );
-  return onPress ? (
-    <Pressable onPress={onPress} style={styles.emptyBox} accessibilityRole="button">
-      {body}
-    </Pressable>
-  ) : (
-    <View style={styles.emptyBox}>{body}</View>
+function EmptyState({ text, actionLabel, onPress }: { text: string; actionLabel?: string; onPress?: () => void }) {
+  return (
+    <View style={styles.empty}>
+      <Text style={styles.emptyText}>{text}</Text>
+      {actionLabel && onPress ? (
+        <Pressable onPress={onPress} hitSlop={6} style={styles.emptyAdd} accessibilityRole="button">
+          <Icon source="plus" size={16} color={colorsLight.primary} />
+          <Text style={styles.emptyAddLabel}>{actionLabel}</Text>
+        </Pressable>
+      ) : null}
+    </View>
   );
 }
 
@@ -235,7 +230,7 @@ export default function AssetHubScreen({ navigation }: any) {
           <View style={[styles.headerBadge, isPlace ? styles.placeBadge : styles.componentBadge]}>
             <Icon
               source={isPlace ? realmIcon(asset.realm) : 'cube-outline'}
-              size={24}
+              size={30}
               color={isPlace ? colorsLight.primary : colorsLight.textMuted}
             />
           </View>
@@ -247,10 +242,10 @@ export default function AssetHubScreen({ navigation }: any) {
         </View>
 
         {lastLogDate || totalSpent > 0 ? (
-          <View style={styles.facts}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipsRow}>
             {lastLogDate ? <KeyFactChip icon="history" label={`Last logged ${lastLogDate}`} tinted /> : null}
             {totalSpent > 0 ? <KeyFactChip icon="cash" label={`${formatCost(totalSpent)} spent`} /> : null}
-          </View>
+          </ScrollView>
         ) : null}
 
         {note ? (
@@ -264,29 +259,36 @@ export default function AssetHubScreen({ navigation }: any) {
           </>
         ) : null}
 
-        <SectionLabel action={{ label: 'Add', onPress: () => openProcedure(asset.id) }}>
+        <SectionLabel
+          action={ownProcedures.length > 0 ? { label: 'Add', onPress: () => openProcedure(asset.id) } : undefined}
+        >
           {ownProcedures.length > 0 ? `Procedures · ${ownProcedures.length}` : 'Procedures'}
         </SectionLabel>
         {ownProcedures.length === 0 ? (
-          <EmptyBox label="Add a procedure" onPress={() => openProcedure(asset.id)} />
+          <EmptyState
+            text="No procedures yet."
+            actionLabel="Add a procedure"
+            onPress={() => openProcedure(asset.id)}
+          />
         ) : (
-          <View style={styles.card}>
+          <View style={styles.listGroup}>
             {ownProcedures.map((procedure, index) => {
               const done = latestByProcedure.get(procedure.id);
               return (
-                <View key={procedure.id}>
-                  {index > 0 ? <View style={[styles.divider, { marginLeft: BADGE_TEXT_INSET }]} /> : null}
-                  <Pressable onPress={() => openProcedure(asset.id, procedure.id)} style={styles.row}>
-                    <View style={styles.iconSlot}>
-                      <Icon source="wrench-outline" size={18} color={colorsLight.textMuted} />
-                    </View>
-                    <View style={styles.rowBody}>
-                      <Text style={styles.rowTitle}>{procedure.title}</Text>
-                      <Text style={[styles.rowMeta, done ? null : styles.rowMetaFaint]}>{lastDoneText(done)}</Text>
-                    </View>
-                    <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                  </Pressable>
-                </View>
+                <Pressable
+                  key={procedure.id}
+                  onPress={() => openProcedure(asset.id, procedure.id)}
+                  style={[styles.row, index < ownProcedures.length - 1 ? styles.rowDivider : null]}
+                >
+                  <View style={styles.listIconSlot}>
+                    <Icon source="wrench-outline" size={20} color={colorsLight.textMuted} />
+                  </View>
+                  <View style={styles.rowBody}>
+                    <Text style={styles.rowTitle}>{procedure.title}</Text>
+                    <Text style={[styles.rowMeta, done ? null : styles.rowMetaFaint]}>{lastDoneText(done)}</Text>
+                  </View>
+                  <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
+                </Pressable>
               );
             })}
           </View>
@@ -296,9 +298,9 @@ export default function AssetHubScreen({ navigation }: any) {
           <>
             <SectionLabel>{logs.length > 0 ? `Timeline · ${logs.length}` : 'Timeline'}</SectionLabel>
             {months.length === 0 ? (
-              <EmptyBox label="Nothing logged yet" hint="Logging a procedure on this asset or its components adds it here." />
+              <EmptyState text="Nothing logged yet." />
             ) : (
-              <View style={styles.card}>
+              <View style={styles.listGroup}>
                 {months.map((month, monthIndex) => {
                   const monthTotal = sumCost(month.logs);
                   return (
@@ -313,39 +315,37 @@ export default function AssetHubScreen({ navigation }: any) {
                         const facts = [formatCost(entry.cost), formatMeter(entry.meter)].filter(Boolean).join(' · ');
                         const entryNote = entry.note?.trim();
                         return (
-                          <View key={entry.id}>
-                            {index > 0 ? <View style={[styles.divider, { marginLeft: BADGE_TEXT_INSET }]} /> : null}
-                            <Pressable
-                              onPress={() => setLogTarget({ procedureId: entry.procedureId, id: entry.id })}
-                              style={styles.timelineRow}
-                            >
-                              <View style={styles.dayBadge}>
-                                <Text style={styles.dayText}>{dayOfMonth(entry.date) || '–'}</Text>
-                              </View>
-                              <View style={styles.rowBody}>
-                                <Text style={styles.rowTitle}>{entry.title}</Text>
-                                {componentName || facts ? (
-                                  <View style={styles.timelineMeta}>
-                                    {componentName ? (
-                                      <View style={styles.componentPill}>
-                                        <Icon source="cube-outline" size={11} color={colorsLight.textMuted} />
-                                        <Text style={styles.componentPillText} numberOfLines={1}>
-                                          {componentName}
-                                        </Text>
-                                      </View>
-                                    ) : null}
-                                    {facts ? <Text style={styles.timelineFacts}>{facts}</Text> : null}
-                                  </View>
-                                ) : null}
-                                {entryNote ? (
-                                  <Text style={styles.timelineNote} numberOfLines={2}>
-                                    {entryNote}
-                                  </Text>
-                                ) : null}
-                              </View>
-                              <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                            </Pressable>
-                          </View>
+                          <Pressable
+                            key={entry.id}
+                            onPress={() => setLogTarget({ procedureId: entry.procedureId, id: entry.id })}
+                            style={[styles.timelineRow, index < month.logs.length - 1 ? styles.rowDivider : null]}
+                          >
+                            <View style={styles.dayBadge}>
+                              <Text style={styles.dayText}>{dayOfMonth(entry.date) || '–'}</Text>
+                            </View>
+                            <View style={styles.rowBody}>
+                              <Text style={styles.rowTitle}>{entry.title}</Text>
+                              {componentName || facts ? (
+                                <View style={styles.timelineMeta}>
+                                  {componentName ? (
+                                    <View style={styles.componentPill}>
+                                      <Icon source="cube-outline" size={11} color={colorsLight.textMuted} />
+                                      <Text style={styles.componentPillText} numberOfLines={1}>
+                                        {componentName}
+                                      </Text>
+                                    </View>
+                                  ) : null}
+                                  {facts ? <Text style={styles.timelineFacts}>{facts}</Text> : null}
+                                </View>
+                              ) : null}
+                              {entryNote ? (
+                                <Text style={styles.timelineNote} numberOfLines={2}>
+                                  {entryNote}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
+                          </Pressable>
                         );
                       })}
                     </View>
@@ -356,13 +356,13 @@ export default function AssetHubScreen({ navigation }: any) {
           </>
         ) : null}
 
-        <SectionLabel action={{ label: 'Add', onPress: addComponent }}>
+        <SectionLabel action={children.length > 0 ? { label: 'Add', onPress: addComponent } : undefined}>
           {children.length > 0 ? `Components · ${children.length}` : 'Components'}
         </SectionLabel>
         {children.length === 0 ? (
-          <EmptyBox
-            label="Add a component"
-            hint={isPlace ? undefined : 'A component inherits this realm.'}
+          <EmptyState
+            text={isPlace ? 'No components yet.' : 'No components yet. A component inherits this realm.'}
+            actionLabel="Add a component"
             onPress={addComponent}
           />
         ) : (
@@ -370,58 +370,73 @@ export default function AssetHubScreen({ navigation }: any) {
             {children.map((child) => {
               const childProcedures = procedures.filter((procedure) => procedure.assetId === child.id);
               const subComponents = assets.filter((item) => item.parentId === child.id).length;
+              const hasProcedures = childProcedures.length > 0;
               const childMeta = [
-                countLabel(childProcedures.length, 'procedure', 'procedures'),
+                hasProcedures ? countLabel(childProcedures.length, 'procedure', 'procedures') : 'No procedures yet',
                 subComponents > 0 ? countLabel(subComponents, 'component', 'components') : '',
               ]
                 .filter(Boolean)
                 .join(' · ');
               return (
                 <View key={child.id} style={styles.card}>
-                  <Pressable onPress={() => navigation.push('AssetHub', { id: child.id })} style={styles.row}>
-                    <View style={[styles.badge, styles.componentBadge]}>
-                      <Icon source="cube-outline" size={18} color={colorsLight.textMuted} />
+                  <Pressable onPress={() => navigation.push('AssetHub', { id: child.id })} style={styles.cardHead}>
+                    <View style={[styles.cardBadge, styles.componentBadge]}>
+                      <Icon source="cube-outline" size={20} color={colorsLight.textMuted} />
                     </View>
                     <View style={styles.rowBody}>
-                      <Text style={styles.rowTitle}>{child.name}</Text>
-                      <Text style={styles.rowMeta}>{childMeta}</Text>
+                      <Text style={styles.cardTitle}>{child.name}</Text>
+                      <Text style={[styles.cardMeta, hasProcedures ? null : styles.rowMetaFaint]}>{childMeta}</Text>
                     </View>
                     {child.favorite ? <Icon source="star" size={16} color={colorsLight.primary} /> : null}
+                    {hasProcedures ? null : (
+                      // Empty component: a compact add button instead of a well holding only "Add procedure".
+                      <Pressable
+                        onPress={() => openProcedure(child.id)}
+                        hitSlop={8}
+                        style={styles.inlineAdd}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Add procedure to ${child.name}`}
+                      >
+                        <Icon source="plus" size={16} color={colorsLight.primary} />
+                      </Pressable>
+                    )}
                     <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
                   </Pressable>
-                  <View style={styles.well}>
-                    {childProcedures.map((procedure) => {
-                      const done = latestByProcedure.get(procedure.id);
-                      return (
-                        <View key={procedure.id}>
-                          <Pressable onPress={() => openProcedure(child.id, procedure.id)} style={styles.wellRow}>
-                            <View style={styles.iconSlot}>
-                              <Icon source="wrench-outline" size={14} color={colorsLight.textFaint} />
-                            </View>
-                            <View style={styles.rowBody}>
-                              <Text style={styles.wellTitle}>{procedure.title}</Text>
-                              <Text style={[styles.wellMeta, done ? null : styles.rowMetaFaint]}>
-                                {lastDoneText(done)}
-                              </Text>
-                            </View>
-                            <Icon source="chevron-right" size={16} color={colorsLight.textFaint} />
-                          </Pressable>
-                          <View style={[styles.divider, { marginLeft: BADGE_TEXT_INSET }]} />
+                  {hasProcedures ? (
+                    <View style={styles.well}>
+                      {childProcedures.map((procedure) => {
+                        const done = latestByProcedure.get(procedure.id);
+                        return (
+                          <View key={procedure.id}>
+                            <Pressable onPress={() => openProcedure(child.id, procedure.id)} style={styles.wellRow}>
+                              <View style={styles.cardIconSlot}>
+                                <Icon source="wrench-outline" size={14} color={colorsLight.textFaint} />
+                              </View>
+                              <View style={styles.rowBody}>
+                                <Text style={styles.wellTitle}>{procedure.title}</Text>
+                                <Text style={[styles.wellMeta, done ? null : styles.rowMetaFaint]}>
+                                  {lastDoneText(done)}
+                                </Text>
+                              </View>
+                              <Icon source="chevron-right" size={16} color={colorsLight.textFaint} />
+                            </Pressable>
+                            <View style={[styles.divider, { marginLeft: TEXT_INSET }]} />
+                          </View>
+                        );
+                      })}
+                      <Pressable
+                        onPress={() => openProcedure(child.id)}
+                        style={styles.wellRow}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Add procedure to ${child.name}`}
+                      >
+                        <View style={styles.cardIconSlot}>
+                          <Icon source="plus" size={16} color={colorsLight.primary} />
                         </View>
-                      );
-                    })}
-                    <Pressable
-                      onPress={() => openProcedure(child.id)}
-                      style={styles.wellRow}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Add procedure to ${child.name}`}
-                    >
-                      <View style={styles.iconSlot}>
-                        <Icon source="plus" size={16} color={colorsLight.primary} />
-                      </View>
-                      <Text style={styles.addLabel}>Add procedure</Text>
-                    </Pressable>
-                  </View>
+                        <Text style={styles.addLabel}>Add procedure</Text>
+                      </Pressable>
+                    </View>
+                  ) : null}
                 </View>
               );
             })}
@@ -465,7 +480,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
 
-  // Header
+  // Header: same geometry as PersonHub (68pt avatar, 14pt gap)
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -475,9 +490,9 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   headerBadge: {
-    width: 48,
-    height: 48,
-    borderRadius: 12,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -491,20 +506,28 @@ const styles = StyleSheet.create({
     fontSize: 24,
     letterSpacing: -0.6,
     color: colorsLight.text,
+    includeFontPadding: false,
   },
   subtitle: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 14,
     color: colorsLight.textMuted,
-    marginTop: 2,
+    marginTop: 3,
+    includeFontPadding: false,
   },
-  facts: {
+  chipsRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 8,
     paddingHorizontal: 20,
-    paddingTop: 12,
+    paddingTop: 14,
+    paddingBottom: 4,
+  },
+  placeBadge: {
+    backgroundColor: colorsLight.primarySoft,
+  },
+  componentBadge: {
+    backgroundColor: colorsLight.raised,
   },
   noteCard: {
     marginHorizontal: 16,
@@ -521,22 +544,14 @@ const styles = StyleSheet.create({
     color: colorsLight.text,
   },
 
-  // Cards and rows
-  stack: {
-    gap: 10,
-  },
-  card: {
+  // Grouped list: same as the People list (flat card, full-width dividers)
+  listGroup: {
     marginHorizontal: 16,
     backgroundColor: colorsLight.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colorsLight.border,
     overflow: 'hidden',
-    ...shadows.card,
-  },
-  divider: {
-    height: 1,
-    backgroundColor: colorsLight.border,
   },
   row: {
     flexDirection: 'row',
@@ -545,44 +560,85 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     paddingHorizontal: ROW_PAD,
   },
-  iconSlot: {
-    width: BADGE_SIZE,
+  rowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: colorsLight.border,
+  },
+  listIconSlot: {
+    width: BADGE,
     alignItems: 'center',
-  },
-  badge: {
-    width: BADGE_SIZE,
-    height: BADGE_SIZE,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  placeBadge: {
-    backgroundColor: colorsLight.primarySoft,
-  },
-  componentBadge: {
-    backgroundColor: colorsLight.raised,
   },
   rowBody: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
   },
   rowTitle: {
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
     fontSize: 15,
+    letterSpacing: -0.1,
     color: colorsLight.text,
+    includeFontPadding: false,
   },
   rowMeta: {
-    fontFamily: fontFamily.regular,
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
     fontSize: 13,
     color: colorsLight.textMuted,
+    marginTop: 1,
+    includeFontPadding: false,
   },
   rowMetaFaint: {
     color: colorsLight.textFaint,
   },
 
-  // Component well: the component's own procedures, recessed under its header row.
+  // Component cards: shadowed like SummaryRow, plus a recessed well of procedures
+  stack: {
+    marginHorizontal: 16,
+    gap: 10,
+  },
+  card: {
+    backgroundColor: colorsLight.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colorsLight.border,
+    overflow: 'hidden',
+    ...shadows.card,
+  },
+  cardHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: BADGE_GAP,
+    paddingVertical: 14,
+    paddingHorizontal: ROW_PAD,
+  },
+  cardBadge: {
+    width: BADGE,
+    height: BADGE,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardIconSlot: {
+    width: BADGE,
+    alignItems: 'center',
+  },
+  cardTitle: {
+    fontFamily: fontFamily.semibold,
+    fontWeight: '600',
+    fontSize: 16,
+    letterSpacing: -0.2,
+    color: colorsLight.text,
+    includeFontPadding: false,
+  },
+  cardMeta: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 13,
+    color: colorsLight.textMuted,
+    marginTop: 2,
+    includeFontPadding: false,
+  },
   well: {
     backgroundColor: colorsLight.bg,
     borderTopWidth: 1,
@@ -605,6 +661,19 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: 12,
     color: colorsLight.textMuted,
+    marginTop: 1,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: colorsLight.border,
+  },
+  inlineAdd: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: colorsLight.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   addLabel: {
     flex: 1,
@@ -648,9 +717,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: ROW_PAD,
   },
   dayBadge: {
-    width: BADGE_SIZE,
-    height: BADGE_SIZE,
-    borderRadius: 9,
+    width: BADGE,
+    height: BADGE,
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: colorsLight.border,
     alignItems: 'center',
@@ -659,7 +728,7 @@ const styles = StyleSheet.create({
   dayText: {
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
-    fontSize: 14,
+    fontSize: 15,
     color: colorsLight.text,
   },
   timelineMeta: {
@@ -667,6 +736,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
+    marginTop: 3,
   },
   componentPill: {
     flexDirection: 'row',
@@ -696,36 +766,31 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     color: colorsLight.textMuted,
+    marginTop: 3,
   },
 
-  // Empty states
-  emptyBox: {
-    marginHorizontal: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    borderColor: colorsLight.borderStrong,
-    gap: 2,
+  // Empty states: same text and "+ Add" link as Moments, left-aligned under the section label
+  empty: {
+    marginHorizontal: 24,
+    alignItems: 'flex-start',
+    gap: 4,
   },
-  emptyLine: {
+  emptyText: {
+    fontFamily: fontFamily.regular,
+    fontSize: 15,
+    color: colorsLight.textMuted,
+  },
+  emptyAdd: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 4,
+    paddingVertical: 6,
   },
-  emptyLabel: {
+  emptyAddLabel: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 14,
-    color: colorsLight.textMuted,
-  },
-  emptyLabelAction: {
     color: colorsLight.primary,
-  },
-  emptyHint: {
-    fontFamily: fontFamily.regular,
-    fontSize: 13,
-    color: colorsLight.textMuted,
+    includeFontPadding: false,
   },
 });

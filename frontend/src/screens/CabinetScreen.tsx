@@ -15,7 +15,7 @@ import ModeSwitch, { AppMode } from '../components/ModeSwitch';
 import { ActionFab, NavBar, NavIconAction, PrimaryButton, SectionLabel } from '../components/ui';
 import { ASSETS_QUERY, UPDATE_ASSET_MUTATION } from '../graphql/operations';
 import { usePersistedState } from '../hooks/usePersistedState';
-import { colorsLight, fontFamily, radius, shadows } from '../theme/theme';
+import { colorsLight, fontFamily, radius } from '../theme/theme';
 import {
   Asset,
   DisplayRow,
@@ -100,7 +100,8 @@ function countLabel(count: number, singular: string, plural: string): string {
 
 type AssetCard = { top: DisplayRow; nested: DisplayRow[] };
 
-// groupAssets emits a depth-first walk, so each depth-0 row starts a new card.
+// groupAssets emits a depth-first walk, so each depth-0 row starts a new group.
+// Search rows are all depth 0, so each becomes a group with nothing nested.
 function toCards(rows: DisplayRow[]): AssetCard[] {
   const cards: AssetCard[] = [];
   for (const row of rows) {
@@ -112,8 +113,9 @@ function toCards(rows: DisplayRow[]): AssetCard[] {
 }
 
 const ROW_PAD = 16;
-const BADGE_SIZE = 36;
-const BADGE_GAP = 12;
+// Same footprint as the People list's 40pt avatar and 14pt gap.
+const BADGE_SIZE = 40;
+const BADGE_GAP = 14;
 // Where a top row's name starts; first-level components line up with it.
 const TOP_TEXT_INSET = ROW_PAD + BADGE_SIZE + BADGE_GAP;
 const BRANCH_STEP = 20;
@@ -363,59 +365,42 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
                 </Text>
               </View>
             ) : (
-              <View style={styles.cardStack}>
-                {q ? (
-                  // Search results: one flat card, each row shows where it lives.
-                  <View style={styles.card}>
-                    {rows.map((row, index) => (
-                      <View key={row.asset.id}>
-                        {index > 0 ? <View style={[styles.divider, { marginLeft: TOP_TEXT_INSET }]} /> : null}
-                        <TopRow
-                          row={row}
-                          subtitle={rowSubtitle(row)}
-                          onPress={() => gotoAsset(row.asset.id)}
-                          onToggleFavorite={() => toggleFavorite(row.asset)}
-                        />
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  // Tree: one card per top-level asset, components in a recessed well below it.
-                  toCards(rows).map((card) => {
-                    const subtitle = [
-                      rowSubtitle(card.top),
-                      card.nested.length > 0 ? countLabel(card.nested.length, 'component', 'components') : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    return (
-                      <View key={card.top.asset.id} style={styles.card}>
-                        <TopRow
-                          row={card.top}
-                          subtitle={subtitle}
-                          onPress={() => gotoAsset(card.top.asset.id)}
-                          onToggleFavorite={() => toggleFavorite(card.top.asset)}
-                        />
-                        {card.nested.length > 0 ? (
-                          <View style={styles.well}>
-                            {card.nested.map((row, index) => (
-                              <View key={row.asset.id}>
-                                {index > 0 ? (
-                                  <View style={[styles.divider, { marginLeft: nestedIndent(row.depth) }]} />
-                                ) : null}
-                                <NestedRow
-                                  row={row}
-                                  onPress={() => gotoAsset(row.asset.id)}
-                                  onToggleFavorite={() => toggleFavorite(row.asset)}
-                                />
-                              </View>
-                            ))}
-                          </View>
-                        ) : null}
-                      </View>
-                    );
-                  })
-                )}
+              <View style={styles.listGroup}>
+                {toCards(rows).map((card, index) => {
+                  const subtitle = [
+                    rowSubtitle(card.top),
+                    card.nested.length > 0 ? countLabel(card.nested.length, 'component', 'components') : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <View key={card.top.asset.id}>
+                      {index > 0 ? <View style={styles.divider} /> : null}
+                      <TopRow
+                        row={card.top}
+                        subtitle={subtitle}
+                        onPress={() => gotoAsset(card.top.asset.id)}
+                        onToggleFavorite={() => toggleFavorite(card.top.asset)}
+                      />
+                      {card.nested.length > 0 ? (
+                        <View style={styles.well}>
+                          {card.nested.map((row, nestedIndex) => (
+                            <View key={row.asset.id}>
+                              {nestedIndex > 0 ? (
+                                <View style={[styles.divider, { marginLeft: nestedIndent(row.depth) }]} />
+                              ) : null}
+                              <NestedRow
+                                row={row}
+                                onPress={() => gotoAsset(row.asset.id)}
+                                onToggleFavorite={() => toggleFavorite(row.asset)}
+                              />
+                            </View>
+                          ))}
+                        </View>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </View>
             )}
           </>
@@ -504,17 +489,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     includeFontPadding: false,
   },
-  cardStack: {
+  listGroup: {
     marginHorizontal: 16,
-    gap: 10,
-  },
-  card: {
     backgroundColor: colorsLight.surface,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: colorsLight.border,
     overflow: 'hidden',
-    ...shadows.card,
   },
   topRow: {
     flexDirection: 'row',
@@ -526,7 +507,7 @@ const styles = StyleSheet.create({
   realmBadge: {
     width: BADGE_SIZE,
     height: BADGE_SIZE,
-    borderRadius: 10,
+    borderRadius: BADGE_SIZE / 2,
     backgroundColor: colorsLight.primarySoft,
     alignItems: 'center',
     justifyContent: 'center',
@@ -561,9 +542,9 @@ const styles = StyleSheet.create({
   topName: {
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
-    fontSize: 16,
+    fontSize: 15,
     color: colorsLight.text,
-    letterSpacing: -0.2,
+    letterSpacing: -0.1,
     includeFontPadding: false,
   },
   rowSubtitle: {
@@ -571,7 +552,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     fontSize: 13,
     color: colorsLight.textMuted,
-    marginTop: 2,
+    marginTop: 1,
     includeFontPadding: false,
   },
   nestedName: {
