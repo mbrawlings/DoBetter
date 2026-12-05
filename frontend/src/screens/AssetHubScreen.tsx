@@ -1,17 +1,18 @@
 import * as React from 'react';
-import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleProp, StyleSheet, View, ViewStyle } from 'react-native';
 import { ActivityIndicator, Icon, Text } from 'react-native-paper';
 import { useFocusEffect, useRoute } from '@react-navigation/native';
 import { useQuery } from '@apollo/client';
 import { formatHumanDate } from '../components/inputs/DateInput';
 import LogModal from '../components/modals/LogModal';
-import { BackButton, KeyFactChip, NavBar, NavLink, SectionLabel } from '../components/ui';
+import { BackButton, KeyFactChip, NavBar, NavLink, SectionHeading } from '../components/ui';
 import { ASSET_LOGS_QUERY, ASSET_QUERY, ASSETS_QUERY, PROCEDURES_QUERY } from '../graphql/operations';
 import { colorsLight, fontFamily, radius, shadows } from '../theme/theme';
 import { Asset, descendantIds, isRealm, realmIcon, realmLabel } from '../utils/asset';
-import { dayOfMonth, formatCost, formatMeter, groupLogsByMonth } from '../utils/log';
+import { formatCost, formatMeter, groupLogsByMonth, monthDay } from '../utils/log';
 
 const NOTE_PREVIEW_LINES = 4;
+const HISTORY_PREVIEW_COUNT = 5;
 
 type AssetFields = {
   id: string;
@@ -75,14 +76,201 @@ const BADGE = 40;
 const BADGE_GAP = 14;
 const TEXT_INSET = ROW_PAD + BADGE + BADGE_GAP;
 
-function EmptyState({ text, actionLabel, onPress }: { text: string; actionLabel?: string; onPress?: () => void }) {
+// History rail: each dot centres on the first line of its entry's title (20pt line height).
+const HISTORY_PAD_Y = 12;
+const TITLE_LINE = 20;
+const DOT = 12;
+const DOT_TOP = HISTORY_PAD_Y + (TITLE_LINE - DOT) / 2;
+const RAIL = 2;
+
+type MaintenanceCardProps = {
+  icon: string;
+  iconColor: string;
+  badgeStyle: StyleProp<ViewStyle>;
+  title: string;
+  favorite?: boolean;
+  extraMeta?: string;
+  procedures: readonly ProcedureRow[];
+  latestByProcedure: ReadonlyMap<string, LogRow>;
+  // Omit for the asset's own group: its head has nowhere to navigate to.
+  onOpen?: () => void;
+  onOpenProcedure: (procedureId?: string) => void;
+  addAccessibilityLabel: string;
+};
+
+// One group in the Maintenance section: the asset's own procedures or one component's.
+function MaintenanceCard({
+  icon,
+  iconColor,
+  badgeStyle,
+  title,
+  favorite,
+  extraMeta,
+  procedures,
+  latestByProcedure,
+  onOpen,
+  onOpenProcedure,
+  addAccessibilityLabel,
+}: MaintenanceCardProps) {
+  const hasProcedures = procedures.length > 0;
+  const meta = [hasProcedures ? countLabel(procedures.length, 'procedure', 'procedures') : 'No procedures yet', extraMeta]
+    .filter(Boolean)
+    .join(' · ');
+  const head = (
+    <>
+      <View style={[styles.cardBadge, badgeStyle]}>
+        <Icon source={icon} size={20} color={iconColor} />
+      </View>
+      <View style={styles.rowBody}>
+        <Text style={styles.cardTitle}>{title}</Text>
+        <Text style={[styles.cardMeta, hasProcedures ? null : styles.metaFaint]}>{meta}</Text>
+      </View>
+      {favorite ? <Icon source="star" size={16} color={colorsLight.primary} /> : null}
+      {/* The card's only add-procedure control, in the same spot whether or not the group is empty. */}
+      <Pressable
+        onPress={() => onOpenProcedure()}
+        hitSlop={8}
+        style={styles.inlineAdd}
+        accessibilityRole="button"
+        accessibilityLabel={addAccessibilityLabel}
+      >
+        <Icon source="plus" size={16} color={colorsLight.primary} />
+      </Pressable>
+      {/* The spacer keeps the add button in the same column as on navigable cards. */}
+      {onOpen ? <Icon source="chevron-right" size={18} color={colorsLight.textFaint} /> : <View style={styles.chevronSpacer} />}
+    </>
+  );
+
   return (
-    <View style={styles.empty}>
-      <Text style={styles.emptyText}>{text}</Text>
-      {actionLabel && onPress ? (
-        <Pressable onPress={onPress} hitSlop={6} style={styles.emptyAdd} accessibilityRole="button">
-          <Icon source="plus" size={16} color={colorsLight.primary} />
-          <Text style={styles.emptyAddLabel}>{actionLabel}</Text>
+    <View style={styles.card}>
+      {onOpen ? (
+        <Pressable onPress={onOpen} style={styles.cardHead}>
+          {head}
+        </Pressable>
+      ) : (
+        <View style={styles.cardHead}>{head}</View>
+      )}
+      {hasProcedures ? (
+        <View style={styles.well}>
+          {procedures.map((procedure, index) => {
+            const done = latestByProcedure.get(procedure.id);
+            return (
+              <View key={procedure.id}>
+                {index > 0 ? <View style={[styles.divider, { marginLeft: TEXT_INSET }]} /> : null}
+                <Pressable onPress={() => onOpenProcedure(procedure.id)} style={styles.wellRow}>
+                  <View style={styles.cardIconSlot}>
+                    <Icon source="wrench-outline" size={14} color={colorsLight.textFaint} />
+                  </View>
+                  <View style={styles.rowBody}>
+                    <Text style={styles.wellTitle}>{procedure.title}</Text>
+                    <Text style={[styles.wellMeta, done ? null : styles.metaFaint]}>{lastDoneText(done)}</Text>
+                  </View>
+                  <Icon source="chevron-right" size={16} color={colorsLight.textFaint} />
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+type HistoryProps = {
+  logs: readonly LogRow[];
+  assetId: string;
+  assets: readonly Asset[];
+  onOpenLog: (log: LogRow) => void;
+};
+
+// Newest-first log entries on a vertical rail, drawn on the page background so it never reads as
+// another card list. Shows the latest few with a toggle for the rest.
+function History({ logs, assetId, assets, onOpenLog }: HistoryProps) {
+  const [expanded, setExpanded] = React.useState(false);
+  // Month totals come from every log, so a month cut short by the preview still shows its full spend.
+  const monthTotals = React.useMemo(() => {
+    const totals = new Map<string, number>();
+    for (const month of groupLogsByMonth(logs)) totals.set(month.key, sumCost(month.logs));
+    return totals;
+  }, [logs]);
+
+  if (logs.length === 0) {
+    return <Text style={styles.empty}>Nothing logged yet.</Text>;
+  }
+
+  const collapsible = logs.length > HISTORY_PREVIEW_COUNT;
+  const visible = collapsible && !expanded ? logs.slice(0, HISTORY_PREVIEW_COUNT) : logs;
+  const months = groupLogsByMonth(visible);
+
+  return (
+    <View style={styles.history}>
+      {months.map((month, monthIndex) => {
+        const total = monthTotals.get(month.key) ?? 0;
+        return (
+          <View key={month.key}>
+            <View style={styles.monthRow}>
+              <View style={styles.railSlot}>
+                {monthIndex > 0 ? <View style={[styles.railLine, styles.railLineFull]} /> : null}
+              </View>
+              <View style={[styles.monthText, monthIndex === 0 ? styles.monthTextFirst : null]}>
+                <Text style={styles.monthLabel}>{month.label.toUpperCase()}</Text>
+                {total > 0 ? <Text style={styles.monthTotal}>{formatCost(total)}</Text> : null}
+              </View>
+            </View>
+            {month.logs.map((entry, index) => {
+              const isLatest = monthIndex === 0 && index === 0;
+              const isLastShown = monthIndex === months.length - 1 && index === month.logs.length - 1;
+              const date = monthDay(entry.date);
+              const componentName =
+                entry.assetId !== assetId ? assets.find((item) => item.id === entry.assetId)?.name : '';
+              const facts = [formatCost(entry.cost), formatMeter(entry.meter)].filter(Boolean).join(' · ');
+              const entryNote = entry.note?.trim();
+              return (
+                <Pressable key={entry.id} onPress={() => onOpenLog(entry)} style={styles.historyRow}>
+                  <View style={styles.railSlot}>
+                    {isLatest ? null : <View style={[styles.railLine, styles.railLineAbove]} />}
+                    {isLastShown ? null : <View style={[styles.railLine, styles.railLineBelow]} />}
+                    <View style={[styles.railDot, isLatest ? styles.railDotLatest : null]} />
+                  </View>
+                  <View style={styles.historyBody}>
+                    <Text style={styles.historyTitle}>{entry.title}</Text>
+                    {date || componentName || facts ? (
+                      <View style={styles.historyMeta}>
+                        {date ? <Text style={styles.historyDate}>{date}</Text> : null}
+                        {componentName ? (
+                          <View style={styles.componentPill}>
+                            <Icon source="cube-outline" size={11} color={colorsLight.textMuted} />
+                            <Text style={styles.componentPillText} numberOfLines={1}>
+                              {componentName}
+                            </Text>
+                          </View>
+                        ) : null}
+                        {facts ? <Text style={styles.historyFacts}>{facts}</Text> : null}
+                      </View>
+                    ) : null}
+                    {entryNote ? (
+                      <Text style={styles.historyNote} numberOfLines={2}>
+                        {entryNote}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View style={styles.historyChevron}>
+                    <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+        );
+      })}
+      {collapsible ? (
+        <Pressable
+          onPress={() => setExpanded((value) => !value)}
+          hitSlop={6}
+          style={styles.seeAll}
+          accessibilityRole="button"
+        >
+          <Text style={styles.seeAllLabel}>{expanded ? 'Show fewer' : `See all ${logs.length}`}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -202,7 +390,6 @@ export default function AssetHubScreen({ navigation }: any) {
     .filter((item) => item.parentId === asset.id)
     .sort((a, b) => a.name.localeCompare(b.name));
   const ownProcedures = procedures.filter((procedure) => procedure.assetId === asset.id);
-  const months = groupLogsByMonth(logs);
   const note = asset.note?.trim() ?? '';
   const lastLog = logs[0];
   const lastLogDate = lastLog ? formatHumanDate(lastLog.date ?? '') : '';
@@ -250,7 +437,7 @@ export default function AssetHubScreen({ navigation }: any) {
 
         {note ? (
           <>
-            <SectionLabel>Note</SectionLabel>
+            <SectionHeading icon="note-text-outline" title="Note" first />
             <Pressable onPress={openEdit} style={styles.noteCard}>
               <Text style={styles.noteText} numberOfLines={NOTE_PREVIEW_LINES}>
                 {note}
@@ -259,189 +446,55 @@ export default function AssetHubScreen({ navigation }: any) {
           </>
         ) : null}
 
-        <SectionLabel
-          action={ownProcedures.length > 0 ? { label: 'Add', onPress: () => openProcedure(asset.id) } : undefined}
-        >
-          {ownProcedures.length > 0 ? `Procedures · ${ownProcedures.length}` : 'Procedures'}
-        </SectionLabel>
-        {ownProcedures.length === 0 ? (
-          <EmptyState
-            text="No procedures yet."
-            actionLabel="Add a procedure"
-            onPress={() => openProcedure(asset.id)}
+        {/* Procedures grouped by what they apply to: the asset itself first, then each component. */}
+        <SectionHeading icon="wrench-outline" title="Maintenance" first={!note} />
+        <View style={styles.stack}>
+          <MaintenanceCard
+            icon={isPlace ? realmIcon(asset.realm) : 'cube-outline'}
+            iconColor={isPlace ? colorsLight.primary : colorsLight.textMuted}
+            badgeStyle={isPlace ? styles.placeBadge : styles.componentBadge}
+            title="General"
+            procedures={ownProcedures}
+            latestByProcedure={latestByProcedure}
+            onOpenProcedure={(procedureId) => openProcedure(asset.id, procedureId)}
+            addAccessibilityLabel={`Add procedure to ${asset.name}`}
           />
-        ) : (
-          <View style={styles.listGroup}>
-            {ownProcedures.map((procedure, index) => {
-              const done = latestByProcedure.get(procedure.id);
-              return (
-                <Pressable
-                  key={procedure.id}
-                  onPress={() => openProcedure(asset.id, procedure.id)}
-                  style={[styles.row, index < ownProcedures.length - 1 ? styles.rowDivider : null]}
-                >
-                  <View style={styles.listIconSlot}>
-                    <Icon source="wrench-outline" size={20} color={colorsLight.textMuted} />
-                  </View>
-                  <View style={styles.rowBody}>
-                    <Text style={styles.rowTitle}>{procedure.title}</Text>
-                    <Text style={[styles.rowMeta, done ? null : styles.rowMetaFaint]}>{lastDoneText(done)}</Text>
-                  </View>
-                  <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
+          {children.map((child) => {
+            const subComponents = assets.filter((item) => item.parentId === child.id).length;
+            return (
+              <MaintenanceCard
+                key={child.id}
+                icon="cube-outline"
+                iconColor={colorsLight.textMuted}
+                badgeStyle={styles.componentBadge}
+                title={child.name}
+                favorite={child.favorite}
+                extraMeta={subComponents > 0 ? countLabel(subComponents, 'component', 'components') : undefined}
+                procedures={procedures.filter((procedure) => procedure.assetId === child.id)}
+                latestByProcedure={latestByProcedure}
+                onOpen={() => navigation.push('AssetHub', { id: child.id })}
+                onOpenProcedure={(procedureId) => openProcedure(child.id, procedureId)}
+                addAccessibilityLabel={`Add procedure to ${child.name}`}
+              />
+            );
+          })}
+          <Pressable onPress={addComponent} style={styles.addComponent} accessibilityRole="button">
+            <Icon source="plus" size={16} color={colorsLight.primary} />
+            <Text style={styles.addComponentLabel}>Add component</Text>
+          </Pressable>
+        </View>
 
         {isPlace ? (
           <>
-            <SectionLabel>{logs.length > 0 ? `Timeline · ${logs.length}` : 'Timeline'}</SectionLabel>
-            {months.length === 0 ? (
-              <EmptyState text="Nothing logged yet." />
-            ) : (
-              <View style={styles.listGroup}>
-                {months.map((month, monthIndex) => {
-                  const monthTotal = sumCost(month.logs);
-                  return (
-                    <View key={month.key}>
-                      <View style={[styles.monthBand, monthIndex > 0 ? styles.monthBandSeparated : null]}>
-                        <Text style={styles.monthLabel}>{month.label.toUpperCase()}</Text>
-                        {monthTotal > 0 ? <Text style={styles.monthTotal}>{formatCost(monthTotal)}</Text> : null}
-                      </View>
-                      {month.logs.map((entry, index) => {
-                        const componentName =
-                          entry.assetId !== asset.id ? assets.find((item) => item.id === entry.assetId)?.name : '';
-                        const facts = [formatCost(entry.cost), formatMeter(entry.meter)].filter(Boolean).join(' · ');
-                        const entryNote = entry.note?.trim();
-                        return (
-                          <Pressable
-                            key={entry.id}
-                            onPress={() => setLogTarget({ procedureId: entry.procedureId, id: entry.id })}
-                            style={[styles.timelineRow, index < month.logs.length - 1 ? styles.rowDivider : null]}
-                          >
-                            <View style={styles.dayBadge}>
-                              <Text style={styles.dayText}>{dayOfMonth(entry.date) || '–'}</Text>
-                            </View>
-                            <View style={styles.rowBody}>
-                              <Text style={styles.rowTitle}>{entry.title}</Text>
-                              {componentName || facts ? (
-                                <View style={styles.timelineMeta}>
-                                  {componentName ? (
-                                    <View style={styles.componentPill}>
-                                      <Icon source="cube-outline" size={11} color={colorsLight.textMuted} />
-                                      <Text style={styles.componentPillText} numberOfLines={1}>
-                                        {componentName}
-                                      </Text>
-                                    </View>
-                                  ) : null}
-                                  {facts ? <Text style={styles.timelineFacts}>{facts}</Text> : null}
-                                </View>
-                              ) : null}
-                              {entryNote ? (
-                                <Text style={styles.timelineNote} numberOfLines={2}>
-                                  {entryNote}
-                                </Text>
-                              ) : null}
-                            </View>
-                            <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  );
-                })}
-              </View>
-            )}
+            <SectionHeading icon="history" title="History" count={logs.length} />
+            <History
+              logs={logs}
+              assetId={asset.id}
+              assets={assets}
+              onOpenLog={(entry) => setLogTarget({ procedureId: entry.procedureId, id: entry.id })}
+            />
           </>
         ) : null}
-
-        <SectionLabel action={children.length > 0 ? { label: 'Add', onPress: addComponent } : undefined}>
-          {children.length > 0 ? `Components · ${children.length}` : 'Components'}
-        </SectionLabel>
-        {children.length === 0 ? (
-          <EmptyState
-            text={isPlace ? 'No components yet.' : 'No components yet. A component inherits this realm.'}
-            actionLabel="Add a component"
-            onPress={addComponent}
-          />
-        ) : (
-          <View style={styles.stack}>
-            {children.map((child) => {
-              const childProcedures = procedures.filter((procedure) => procedure.assetId === child.id);
-              const subComponents = assets.filter((item) => item.parentId === child.id).length;
-              const hasProcedures = childProcedures.length > 0;
-              const childMeta = [
-                hasProcedures ? countLabel(childProcedures.length, 'procedure', 'procedures') : 'No procedures yet',
-                subComponents > 0 ? countLabel(subComponents, 'component', 'components') : '',
-              ]
-                .filter(Boolean)
-                .join(' · ');
-              return (
-                <View key={child.id} style={styles.card}>
-                  <Pressable onPress={() => navigation.push('AssetHub', { id: child.id })} style={styles.cardHead}>
-                    <View style={[styles.cardBadge, styles.componentBadge]}>
-                      <Icon source="cube-outline" size={20} color={colorsLight.textMuted} />
-                    </View>
-                    <View style={styles.rowBody}>
-                      <Text style={styles.cardTitle}>{child.name}</Text>
-                      <Text style={[styles.cardMeta, hasProcedures ? null : styles.rowMetaFaint]}>{childMeta}</Text>
-                    </View>
-                    {child.favorite ? <Icon source="star" size={16} color={colorsLight.primary} /> : null}
-                    {hasProcedures ? null : (
-                      // Empty component: a compact add button instead of a well holding only "Add procedure".
-                      <Pressable
-                        onPress={() => openProcedure(child.id)}
-                        hitSlop={8}
-                        style={styles.inlineAdd}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Add procedure to ${child.name}`}
-                      >
-                        <Icon source="plus" size={16} color={colorsLight.primary} />
-                      </Pressable>
-                    )}
-                    <Icon source="chevron-right" size={18} color={colorsLight.textFaint} />
-                  </Pressable>
-                  {hasProcedures ? (
-                    <View style={styles.well}>
-                      {childProcedures.map((procedure) => {
-                        const done = latestByProcedure.get(procedure.id);
-                        return (
-                          <View key={procedure.id}>
-                            <Pressable onPress={() => openProcedure(child.id, procedure.id)} style={styles.wellRow}>
-                              <View style={styles.cardIconSlot}>
-                                <Icon source="wrench-outline" size={14} color={colorsLight.textFaint} />
-                              </View>
-                              <View style={styles.rowBody}>
-                                <Text style={styles.wellTitle}>{procedure.title}</Text>
-                                <Text style={[styles.wellMeta, done ? null : styles.rowMetaFaint]}>
-                                  {lastDoneText(done)}
-                                </Text>
-                              </View>
-                              <Icon source="chevron-right" size={16} color={colorsLight.textFaint} />
-                            </Pressable>
-                            <View style={[styles.divider, { marginLeft: TEXT_INSET }]} />
-                          </View>
-                        );
-                      })}
-                      <Pressable
-                        onPress={() => openProcedure(child.id)}
-                        style={styles.wellRow}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Add procedure to ${child.name}`}
-                      >
-                        <View style={styles.cardIconSlot}>
-                          <Icon source="plus" size={16} color={colorsLight.primary} />
-                        </View>
-                        <Text style={styles.addLabel}>Add procedure</Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        )}
       </ScrollView>
       <LogModal
         visible={logTarget !== null}
@@ -543,56 +596,15 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     color: colorsLight.text,
   },
-
-  // Grouped list: same as the People list (flat card, full-width dividers)
-  listGroup: {
-    marginHorizontal: 16,
-    backgroundColor: colorsLight.surface,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colorsLight.border,
-    overflow: 'hidden',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: BADGE_GAP,
-    paddingVertical: 12,
-    paddingHorizontal: ROW_PAD,
-  },
-  rowDivider: {
-    borderBottomWidth: 1,
-    borderBottomColor: colorsLight.border,
-  },
-  listIconSlot: {
-    width: BADGE,
-    alignItems: 'center',
-  },
   rowBody: {
     flex: 1,
     minWidth: 0,
   },
-  rowTitle: {
-    fontFamily: fontFamily.semibold,
-    fontWeight: '600',
-    fontSize: 15,
-    letterSpacing: -0.1,
-    color: colorsLight.text,
-    includeFontPadding: false,
-  },
-  rowMeta: {
-    fontFamily: fontFamily.medium,
-    fontWeight: '500',
-    fontSize: 13,
-    color: colorsLight.textMuted,
-    marginTop: 1,
-    includeFontPadding: false,
-  },
-  rowMetaFaint: {
+  metaFaint: {
     color: colorsLight.textFaint,
   },
 
-  // Component cards: shadowed like SummaryRow, plus a recessed well of procedures
+  // Maintenance cards: shadowed like SummaryRow, plus a recessed well of procedures
   stack: {
     marginHorizontal: 16,
     gap: 10,
@@ -639,6 +651,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
     includeFontPadding: false,
   },
+  chevronSpacer: {
+    width: 18,
+  },
   well: {
     backgroundColor: colorsLight.bg,
     borderTopWidth: 1,
@@ -675,26 +690,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  addLabel: {
-    flex: 1,
+  addComponent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 14,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colorsLight.borderStrong,
+  },
+  addComponentLabel: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 14,
     color: colorsLight.primary,
+    includeFontPadding: false,
   },
 
-  // Timeline
-  monthBand: {
+  // History: open rail on the page background, rows aligned to the same text column as the cards
+  history: {
+    marginHorizontal: 16,
+  },
+  monthRow: {
+    flexDirection: 'row',
+    gap: BADGE_GAP,
+    paddingHorizontal: ROW_PAD,
+  },
+  monthText: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 7,
-    paddingHorizontal: ROW_PAD,
-    backgroundColor: colorsLight.raised,
+    paddingTop: 16,
+    paddingBottom: 2,
   },
-  monthBandSeparated: {
-    borderTopWidth: 1,
-    borderTopColor: colorsLight.border,
+  monthTextFirst: {
+    paddingTop: 2,
   },
   monthLabel: {
     fontFamily: fontFamily.semibold,
@@ -709,34 +742,72 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colorsLight.textMuted,
   },
-  timelineRow: {
+  historyRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
     gap: BADGE_GAP,
-    paddingVertical: 12,
     paddingHorizontal: ROW_PAD,
   },
-  dayBadge: {
+  railSlot: {
     width: BADGE,
-    height: BADGE,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colorsLight.border,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  dayText: {
+  railLine: {
+    position: 'absolute',
+    left: (BADGE - RAIL) / 2,
+    width: RAIL,
+    backgroundColor: colorsLight.borderStrong,
+  },
+  railLineFull: {
+    top: 0,
+    bottom: 0,
+  },
+  railLineAbove: {
+    top: 0,
+    height: DOT_TOP,
+  },
+  railLineBelow: {
+    top: DOT_TOP + DOT,
+    bottom: 0,
+  },
+  railDot: {
+    position: 'absolute',
+    top: DOT_TOP,
+    left: (BADGE - DOT) / 2,
+    width: DOT,
+    height: DOT,
+    borderRadius: DOT / 2,
+    borderWidth: 2,
+    borderColor: colorsLight.borderStrong,
+    backgroundColor: colorsLight.bg,
+  },
+  railDotLatest: {
+    borderColor: colorsLight.primary,
+    backgroundColor: colorsLight.primary,
+  },
+  historyBody: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: HISTORY_PAD_Y,
+  },
+  historyTitle: {
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
     fontSize: 15,
+    lineHeight: TITLE_LINE,
+    letterSpacing: -0.1,
     color: colorsLight.text,
   },
-  timelineMeta: {
+  historyMeta: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 6,
     marginTop: 3,
+  },
+  historyDate: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 13,
+    color: colorsLight.textMuted,
   },
   componentPill: {
     flexDirection: 'row',
@@ -755,42 +826,38 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colorsLight.textMuted,
   },
-  timelineFacts: {
+  historyFacts: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 13,
     color: colorsLight.text,
   },
-  timelineNote: {
+  historyNote: {
     fontFamily: fontFamily.regular,
     fontSize: 13,
     lineHeight: 18,
     color: colorsLight.textMuted,
     marginTop: 3,
   },
-
-  // Empty states: same text and "+ Add" link as Moments, left-aligned under the section label
-  empty: {
-    marginHorizontal: 24,
-    alignItems: 'flex-start',
-    gap: 4,
+  historyChevron: {
+    paddingTop: HISTORY_PAD_Y + (TITLE_LINE - 18) / 2,
   },
-  emptyText: {
-    fontFamily: fontFamily.regular,
-    fontSize: 15,
-    color: colorsLight.textMuted,
-  },
-  emptyAdd: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+  seeAll: {
+    alignSelf: 'flex-start',
+    marginLeft: TEXT_INSET,
     paddingVertical: 6,
   },
-  emptyAddLabel: {
+  seeAllLabel: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 14,
     color: colorsLight.primary,
-    includeFontPadding: false,
+  },
+
+  empty: {
+    marginHorizontal: 20,
+    fontFamily: fontFamily.regular,
+    fontSize: 15,
+    color: colorsLight.textMuted,
   },
 });

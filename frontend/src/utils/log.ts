@@ -39,9 +39,11 @@ export function groupLogsByMonth<T extends { date?: string | null }>(logs: reado
   return groups;
 }
 
-export function dayOfMonth(date?: string | null): string {
-  const day = Number((date ?? '').split('T')[0].split('-')[2]);
-  return day ? String(day) : '';
+// "Oct 26": the year is left out because history entries already sit under a month-and-year label.
+export function monthDay(date?: string | null): string {
+  const [, mm, dd] = (date ?? '').split('T')[0].split('-').map(Number);
+  if (!mm || mm > 12 || !dd) return '';
+  return `${MONTHS[mm - 1].slice(0, 3)} ${dd}`;
 }
 
 export function isMeterUnit(value: string): value is MeterUnit {
