@@ -6,8 +6,9 @@ import { useMutation, useQuery } from '@apollo/client';
 import { formatHumanDate } from '../components/inputs/DateInput';
 import ConfirmSheet from '../components/modals/ConfirmSheet';
 import LogModal from '../components/modals/LogModal';
-import { BackButton, NavBar, NavLink, SectionLabel } from '../components/ui';
+import { BackButton, NavBar, NavLink, SectionHeading } from '../components/ui';
 import {
+  ASSET_QUERY,
   CREATE_PROCEDURE_MUTATION,
   DELETE_PROCEDURE_MUTATION,
   PROCEDURE_LOGS_QUERY,
@@ -21,6 +22,7 @@ import { MoveDirection, moveItem } from '../utils/procedure';
 const TITLE_MAX = 200;
 const LINE_MAX = 500;
 const LINE_HEIGHT = 22;
+const NAME_LINE = 32;
 const HISTORY_PREVIEW = 5;
 
 type TextLine = { key: string; text: string };
@@ -36,8 +38,13 @@ type ProcedureFields = {
   specs?: { label: string; value: string }[] | null;
 };
 
-function GrowingInput({ style, onContentSizeChange, ...props }: React.ComponentProps<typeof TextInput>) {
-  const [height, setHeight] = React.useState(LINE_HEIGHT);
+function GrowingInput({
+  style,
+  onContentSizeChange,
+  minHeight = LINE_HEIGHT,
+  ...props
+}: React.ComponentProps<typeof TextInput> & { minHeight?: number }) {
+  const [height, setHeight] = React.useState(minHeight);
   return (
     <TextInput
       {...props}
@@ -49,7 +56,7 @@ function GrowingInput({ style, onContentSizeChange, ...props }: React.ComponentP
         setHeight((current) => (Math.abs(current - next) > 1 ? next : current));
         onContentSizeChange?.(event);
       }}
-      style={[styles.growingInput, style, { height: Math.max(height, LINE_HEIGHT) }]}
+      style={[styles.growingInput, style, { height: Math.max(height, minHeight) }]}
     />
   );
 }
@@ -99,6 +106,55 @@ function RowActions({
   );
 }
 
+function SectionAdd({
+  label,
+  onPress,
+  followsCard,
+}: {
+  label: string;
+  onPress: () => void;
+  followsCard: boolean;
+}) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={[styles.addRow, followsCard ? styles.addRowSpaced : null]}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Icon source="plus" size={16} color={colorsLight.primary} />
+      <Text style={styles.addRowLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function DocumentSection({
+  icon,
+  title,
+  count,
+  first = false,
+  addLabel,
+  onAdd,
+  children,
+}: {
+  icon: string;
+  title: string;
+  count: number;
+  first?: boolean;
+  addLabel: string;
+  onAdd: () => void;
+  children: React.ReactNode;
+}) {
+  const hasRows = count > 0;
+  return (
+    <>
+      <SectionHeading icon={icon} title={title} count={count} first={first} />
+      {hasRows ? <View style={styles.group}>{children}</View> : null}
+      <SectionAdd label={addLabel} onPress={onAdd} followsCard={hasRows} />
+    </>
+  );
+}
+
 export default function ProcedureFormScreen({ navigation }: any) {
   const route = useRoute() as any;
   const assetId: string | undefined = route.params?.assetId;
@@ -117,6 +173,21 @@ export default function ProcedureFormScreen({ navigation }: any) {
     fetchPolicy: 'cache-and-network',
   });
   const procedure = data?.procedure as ProcedureFields | null | undefined;
+
+  const { data: assetData } = useQuery(ASSET_QUERY, {
+    variables: { id: assetId ?? '' },
+    skip: !assetId,
+    fetchPolicy: 'cache-and-network',
+  });
+  const assetName = typeof assetData?.asset?.name === 'string' ? assetData.asset.name.trim() : '';
+  const parentId = typeof assetData?.asset?.parentId === 'string' ? assetData.asset.parentId : '';
+  const { data: parentData } = useQuery(ASSET_QUERY, {
+    variables: { id: parentId },
+    skip: !parentId,
+    fetchPolicy: 'cache-and-network',
+  });
+  const parentName = typeof parentData?.asset?.name === 'string' ? parentData.asset.name.trim() : '';
+  const placeLabel = parentName ? `${assetName} · ${parentName}` : assetName;
 
   const { data: logsData, refetch: refetchLogs } = useQuery(PROCEDURE_LOGS_QUERY, {
     variables: { procedureId: procedureId! },
@@ -315,173 +386,171 @@ export default function ProcedureFormScreen({ navigation }: any) {
         trailing={<NavLink label="Save" onPress={onSave} disabled={!canSubmit} loading={submitting} bold />}
       />
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <SectionLabel>Job</SectionLabel>
-        <View style={styles.group}>
-          <GrowingInput
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Anode"
-            placeholderTextColor={colorsLight.textFaint}
-            style={styles.titleInput}
-            maxLength={TITLE_MAX}
-            autoCapitalize="sentences"
-          />
+        <View style={styles.header}>
+          <View style={styles.headerBadge}>
+            <Icon source="wrench-outline" size={30} color={colorsLight.primary} />
+          </View>
+          <View style={styles.headerBody}>
+            <GrowingInput
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Name this job"
+              placeholderTextColor={colorsLight.textFaint}
+              style={styles.nameInput}
+              minHeight={NAME_LINE}
+              maxLength={TITLE_MAX}
+              autoCapitalize="sentences"
+              accessibilityLabel="Job name"
+            />
+            {placeLabel ? <Text style={styles.subtitle}>{placeLabel}</Text> : null}
+          </View>
         </View>
 
-        <SectionLabel action={{ label: 'Add', onPress: () => setSteps((rows) => [...rows, { key: nextKey(), text: '' }]) }}>
-          Steps
-        </SectionLabel>
-        {steps.length > 0 ? (
-          <View style={styles.group}>
-            {steps.map((step, index) => (
-              <View key={step.key} style={[styles.line, index < steps.length - 1 ? styles.divider : null]}>
-                <Text style={styles.order}>{index + 1}</Text>
-                <GrowingInput
-                  value={step.text}
-                  onChangeText={(text) =>
-                    setSteps((rows) => rows.map((row) => (row.key === step.key ? { ...row, text } : row)))
-                  }
-                  placeholder="What to do"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={styles.lineInput}
-                  maxLength={LINE_MAX}
-                />
-                <RowActions
-                  index={index}
-                  count={steps.length}
-                  label="step"
-                  onMove={(rowIndex, direction) => setSteps((rows) => moveItem(rows, rowIndex, direction))}
-                  onRemove={(rowIndex) => setSteps((rows) => rows.filter((_, i) => i !== rowIndex))}
-                />
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        <SectionLabel
-          action={{
-            label: 'Add',
-            onPress: () => setParts((rows) => [...rows, { key: nextKey(), name: '', quantity: '' }]),
-          }}
+        <DocumentSection
+          icon="format-list-numbered"
+          title="Steps"
+          count={steps.length}
+          first
+          addLabel="Add step"
+          onAdd={() => setSteps((rows) => [...rows, { key: nextKey(), text: '' }])}
         >
-          Parts
-        </SectionLabel>
-        {parts.length > 0 ? (
-          <View style={styles.group}>
-            {parts.map((part, index) => (
-              <View key={part.key} style={[styles.line, index < parts.length - 1 ? styles.divider : null]}>
-                <GrowingInput
-                  value={part.name}
-                  onChangeText={(name) =>
-                    setParts((rows) => rows.map((row) => (row.key === part.key ? { ...row, name } : row)))
-                  }
-                  placeholder="Part"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={[styles.lineInput, styles.partName]}
-                  maxLength={LINE_MAX}
-                />
-                <TextInput
-                  value={part.quantity}
-                  onChangeText={(quantity) =>
-                    setParts((rows) => rows.map((row) => (row.key === part.key ? { ...row, quantity } : row)))
-                  }
-                  placeholder="Qty"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={styles.quantityInput}
-                  maxLength={LINE_MAX}
-                />
-                <RowActions
-                  index={index}
-                  count={parts.length}
-                  label="part"
-                  onMove={(rowIndex, direction) => setParts((rows) => moveItem(rows, rowIndex, direction))}
-                  onRemove={(rowIndex) => setParts((rows) => rows.filter((_, i) => i !== rowIndex))}
-                />
-              </View>
-            ))}
-          </View>
-        ) : null}
+          {steps.map((step, index) => (
+            <View key={step.key} style={[styles.line, index < steps.length - 1 ? styles.divider : null]}>
+              <Text style={styles.order}>{index + 1}</Text>
+              <GrowingInput
+                value={step.text}
+                onChangeText={(text) =>
+                  setSteps((rows) => rows.map((row) => (row.key === step.key ? { ...row, text } : row)))
+                }
+                placeholder="What to do"
+                placeholderTextColor={colorsLight.textFaint}
+                style={styles.lineInput}
+                maxLength={LINE_MAX}
+              />
+              <RowActions
+                index={index}
+                count={steps.length}
+                label="step"
+                onMove={(rowIndex, direction) => setSteps((rows) => moveItem(rows, rowIndex, direction))}
+                onRemove={(rowIndex) => setSteps((rows) => rows.filter((_, i) => i !== rowIndex))}
+              />
+            </View>
+          ))}
+        </DocumentSection>
 
-        <SectionLabel action={{ label: 'Add', onPress: () => setTools((rows) => [...rows, { key: nextKey(), text: '' }]) }}>
-          Tools
-        </SectionLabel>
-        {tools.length > 0 ? (
-          <View style={styles.group}>
-            {tools.map((tool, index) => (
-              <View key={tool.key} style={[styles.line, index < tools.length - 1 ? styles.divider : null]}>
-                <GrowingInput
-                  value={tool.text}
-                  onChangeText={(text) =>
-                    setTools((rows) => rows.map((row) => (row.key === tool.key ? { ...row, text } : row)))
-                  }
-                  placeholder="Tool"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={styles.lineInput}
-                  maxLength={LINE_MAX}
-                />
-                <RowActions
-                  index={index}
-                  count={tools.length}
-                  label="tool"
-                  onMove={(rowIndex, direction) => setTools((rows) => moveItem(rows, rowIndex, direction))}
-                  onRemove={(rowIndex) => setTools((rows) => rows.filter((_, i) => i !== rowIndex))}
-                />
-              </View>
-            ))}
-          </View>
-        ) : null}
-
-        <SectionLabel
-          action={{
-            label: 'Add',
-            onPress: () => setSpecs((rows) => [...rows, { key: nextKey(), label: '', value: '' }]),
-          }}
+        <DocumentSection
+          icon="package-variant-closed"
+          title="Parts"
+          count={parts.length}
+          addLabel="Add part"
+          onAdd={() => setParts((rows) => [...rows, { key: nextKey(), name: '', quantity: '' }])}
         >
-          Specs
-        </SectionLabel>
-        {specs.length > 0 ? (
-          <View style={styles.group}>
-            {specs.map((spec, index) => (
-              <View key={spec.key} style={[styles.line, index < specs.length - 1 ? styles.divider : null]}>
-                <GrowingInput
-                  value={spec.label}
-                  onChangeText={(label) =>
-                    setSpecs((rows) => rows.map((row) => (row.key === spec.key ? { ...row, label } : row)))
-                  }
-                  placeholder="Label"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={[styles.lineInput, styles.specLabel]}
-                  maxLength={LINE_MAX}
-                />
-                <GrowingInput
-                  value={spec.value}
-                  onChangeText={(value) =>
-                    setSpecs((rows) => rows.map((row) => (row.key === spec.key ? { ...row, value } : row)))
-                  }
-                  placeholder="Value"
-                  placeholderTextColor={colorsLight.textFaint}
-                  style={styles.lineInput}
-                  maxLength={LINE_MAX}
-                />
-                <RowActions
-                  index={index}
-                  count={specs.length}
-                  label="spec"
-                  onMove={(rowIndex, direction) => setSpecs((rows) => moveItem(rows, rowIndex, direction))}
-                  onRemove={(rowIndex) => setSpecs((rows) => rows.filter((_, i) => i !== rowIndex))}
-                />
-              </View>
-            ))}
-          </View>
-        ) : null}
+          {parts.map((part, index) => (
+            <View key={part.key} style={[styles.line, index < parts.length - 1 ? styles.divider : null]}>
+              <GrowingInput
+                value={part.name}
+                onChangeText={(name) =>
+                  setParts((rows) => rows.map((row) => (row.key === part.key ? { ...row, name } : row)))
+                }
+                placeholder="Part"
+                placeholderTextColor={colorsLight.textFaint}
+                style={[styles.lineInput, styles.partName]}
+                maxLength={LINE_MAX}
+              />
+              <TextInput
+                value={part.quantity}
+                onChangeText={(quantity) =>
+                  setParts((rows) => rows.map((row) => (row.key === part.key ? { ...row, quantity } : row)))
+                }
+                placeholder="Qty"
+                placeholderTextColor={colorsLight.textFaint}
+                style={styles.quantityInput}
+                maxLength={LINE_MAX}
+              />
+              <RowActions
+                index={index}
+                count={parts.length}
+                label="part"
+                onMove={(rowIndex, direction) => setParts((rows) => moveItem(rows, rowIndex, direction))}
+                onRemove={(rowIndex) => setParts((rows) => rows.filter((_, i) => i !== rowIndex))}
+              />
+            </View>
+          ))}
+        </DocumentSection>
+
+        <DocumentSection
+          icon="wrench-outline"
+          title="Tools"
+          count={tools.length}
+          addLabel="Add tool"
+          onAdd={() => setTools((rows) => [...rows, { key: nextKey(), text: '' }])}
+        >
+          {tools.map((tool, index) => (
+            <View key={tool.key} style={[styles.line, index < tools.length - 1 ? styles.divider : null]}>
+              <GrowingInput
+                value={tool.text}
+                onChangeText={(text) =>
+                  setTools((rows) => rows.map((row) => (row.key === tool.key ? { ...row, text } : row)))
+                }
+                placeholder="Tool"
+                placeholderTextColor={colorsLight.textFaint}
+                style={styles.lineInput}
+                maxLength={LINE_MAX}
+              />
+              <RowActions
+                index={index}
+                count={tools.length}
+                label="tool"
+                onMove={(rowIndex, direction) => setTools((rows) => moveItem(rows, rowIndex, direction))}
+                onRemove={(rowIndex) => setTools((rows) => rows.filter((_, i) => i !== rowIndex))}
+              />
+            </View>
+          ))}
+        </DocumentSection>
+
+        <DocumentSection
+          icon="ruler"
+          title="Specs"
+          count={specs.length}
+          addLabel="Add spec"
+          onAdd={() => setSpecs((rows) => [...rows, { key: nextKey(), label: '', value: '' }])}
+        >
+          {specs.map((spec, index) => (
+            <View key={spec.key} style={[styles.line, index < specs.length - 1 ? styles.divider : null]}>
+              <GrowingInput
+                value={spec.label}
+                onChangeText={(label) =>
+                  setSpecs((rows) => rows.map((row) => (row.key === spec.key ? { ...row, label } : row)))
+                }
+                placeholder="Label"
+                placeholderTextColor={colorsLight.textFaint}
+                style={[styles.lineInput, styles.specLabel]}
+                maxLength={LINE_MAX}
+              />
+              <GrowingInput
+                value={spec.value}
+                onChangeText={(value) =>
+                  setSpecs((rows) => rows.map((row) => (row.key === spec.key ? { ...row, value } : row)))
+                }
+                placeholder="Value"
+                placeholderTextColor={colorsLight.textFaint}
+                style={styles.lineInput}
+                maxLength={LINE_MAX}
+              />
+              <RowActions
+                index={index}
+                count={specs.length}
+                label="spec"
+                onMove={(rowIndex, direction) => setSpecs((rows) => moveItem(rows, rowIndex, direction))}
+                onRemove={(rowIndex) => setSpecs((rows) => rows.filter((_, i) => i !== rowIndex))}
+              />
+            </View>
+          ))}
+        </DocumentSection>
 
         {isEdit && procedureId ? (
           <>
-            <SectionLabel
-              action={{ label: 'Add', onPress: () => setLogTarget({ procedureId }) }}
-            >
-              {procedureLogs.length > 0 ? `History · ${procedureLogs.length}` : 'History'}
-            </SectionLabel>
+            <SectionHeading icon="history" title="History" count={procedureLogs.length} />
             {procedureLogs.length > 0 ? (
               <View style={styles.group}>
                 {(showAllLogs ? procedureLogs : procedureLogs.slice(0, HISTORY_PREVIEW)).map((log, index) => {
@@ -519,6 +588,11 @@ export default function ProcedureFormScreen({ navigation }: any) {
             ) : (
               <Text style={styles.emptyLogs}>Not logged yet.</Text>
             )}
+            <SectionAdd
+              label="Add log"
+              followsCard={procedureLogs.length > 0}
+              onPress={() => setLogTarget({ procedureId })}
+            />
           </>
         ) : null}
 
@@ -539,9 +613,7 @@ export default function ProcedureFormScreen({ navigation }: any) {
               <Text style={styles.deleteText}>Delete procedure</Text>
             </Pressable>
           </View>
-        ) : (
-          <Text style={styles.tipText}>This is the how-to for one job. Saving replaces this document.</Text>
-        )}
+        ) : null}
       </ScrollView>
 
       <LogModal
@@ -601,6 +673,42 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     color: colorsLight.danger,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 4,
+  },
+  headerBadge: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colorsLight.primarySoft,
+  },
+  headerBody: {
+    flex: 1,
+    minWidth: 0,
+  },
+  nameInput: {
+    fontFamily: fontFamily.bold,
+    fontWeight: '700',
+    fontSize: 24,
+    lineHeight: NAME_LINE,
+    letterSpacing: -0.6,
+    color: colorsLight.text,
+  },
+  subtitle: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 14,
+    color: colorsLight.textMuted,
+    marginTop: 3,
+    includeFontPadding: false,
+  },
   group: {
     marginHorizontal: 16,
     backgroundColor: colorsLight.surface,
@@ -608,12 +716,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colorsLight.border,
     overflow: 'hidden',
-  },
-  titleInput: {
-    fontSize: 16,
-    color: colorsLight.text,
-    marginVertical: 14,
-    marginHorizontal: 16,
   },
   line: {
     flexDirection: 'row',
@@ -667,10 +769,33 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   emptyLogs: {
-    marginHorizontal: 24,
+    marginHorizontal: 20,
+    marginBottom: 10,
     fontFamily: fontFamily.regular,
-    fontSize: 14,
+    fontSize: 15,
     color: colorsLight.textMuted,
+  },
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginHorizontal: 16,
+    paddingVertical: 14,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colorsLight.borderStrong,
+  },
+  addRowSpaced: {
+    marginTop: 10,
+  },
+  addRowLabel: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 14,
+    color: colorsLight.primary,
+    includeFontPadding: false,
   },
   logRow: {
     flexDirection: 'row',
@@ -738,13 +863,5 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     fontSize: 15,
     color: colorsLight.danger,
-  },
-  tipText: {
-    fontFamily: fontFamily.regular,
-    fontSize: 13,
-    color: colorsLight.textMuted,
-    textAlign: 'center',
-    paddingTop: 28,
-    paddingHorizontal: 32,
   },
 });
