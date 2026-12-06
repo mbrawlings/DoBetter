@@ -125,6 +125,47 @@ function nestedIndent(depth: number): number {
   return TOP_TEXT_INSET + Math.max(0, depth - 2) * BRANCH_STEP;
 }
 
+function directChildCount(rows: readonly DisplayRow[], parentId: string): number {
+  let count = 0;
+  for (const row of rows) {
+    if (row.asset.parentId === parentId) count += 1;
+  }
+  return count;
+}
+
+// A nested row shows only when its place and every ancestor between them are open.
+function nestedRowVisible(
+  row: DisplayRow,
+  rows: readonly DisplayRow[],
+  topId: string,
+  expandedIds: ReadonlySet<string>,
+): boolean {
+  if (!expandedIds.has(topId)) return false;
+  let parentId = row.asset.parentId;
+  while (parentId && parentId !== topId) {
+    if (!expandedIds.has(parentId)) return false;
+    parentId = rows.find((item) => item.asset.id === parentId)?.asset.parentId;
+  }
+  return true;
+}
+
+function ExpandToggle({ count, open, onPress }: { count: number; open: boolean; onPress: () => void }) {
+  const label = countLabel(count, 'component', 'components');
+  return (
+    <Pressable
+      onPress={onPress}
+      hitSlop={8}
+      style={styles.expandToggle}
+      accessibilityRole="button"
+      accessibilityState={{ expanded: open }}
+      accessibilityLabel={open ? `Hide ${label}` : `Show ${label}`}
+    >
+      <Text style={styles.expandLabel}>{label}</Text>
+      <Icon source={open ? 'chevron-up' : 'chevron-down'} size={16} color={colorsLight.primary} />
+    </Pressable>
+  );
+}
+
 function FavoriteToggle({ favorite, size, onPress }: { favorite: boolean; size: number; onPress: () => void }) {
   return (
     <Pressable
@@ -148,49 +189,81 @@ type RowProps = {
   onToggleFavorite: () => void;
 };
 
-function TopRow({ row, subtitle, onPress, onToggleFavorite }: RowProps & { subtitle: string }) {
+function TopRow({
+  row,
+  place,
+  childCount,
+  open,
+  onPress,
+  onToggleFavorite,
+  onToggleExpanded,
+}: RowProps & {
+  place: string;
+  childCount: number;
+  open: boolean;
+  onToggleExpanded: () => void;
+}) {
+  const placeLine = place || childCount > 0;
   return (
     <View style={styles.topRow}>
-      <Pressable
-        onPress={onPress}
-        style={styles.rowMain}
-        accessibilityRole="button"
-        accessibilityLabel={row.asset.name}
-      >
-        <View style={styles.realmBadge}>
-          <Icon source={realmIcon(row.asset.realm)} size={20} color={colorsLight.primary} />
-        </View>
+      <View style={styles.rowMain}>
+        <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={row.asset.name}>
+          <View style={styles.realmBadge}>
+            <Icon source={realmIcon(row.asset.realm)} size={20} color={colorsLight.primary} />
+          </View>
+        </Pressable>
         <View style={styles.rowBody}>
-          <Text style={styles.topName} numberOfLines={2}>
-            {row.asset.name}
-          </Text>
-          {subtitle ? (
-            <Text style={styles.rowSubtitle} numberOfLines={1}>
-              {subtitle}
+          <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={row.asset.name}>
+            <Text style={styles.topName} numberOfLines={2}>
+              {row.asset.name}
             </Text>
+          </Pressable>
+          {placeLine ? (
+            <View style={styles.subtitleRow}>
+              {place ? (
+                <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={row.asset.name}>
+                  <Text style={[styles.rowSubtitle, styles.placeLabel]} numberOfLines={1}>
+                    {place}
+                  </Text>
+                </Pressable>
+              ) : null}
+              {place && childCount > 0 ? <Text style={styles.rowSubtitle}> · </Text> : null}
+              {childCount > 0 ? <ExpandToggle count={childCount} open={open} onPress={onToggleExpanded} /> : null}
+            </View>
           ) : null}
         </View>
-      </Pressable>
+      </View>
       <FavoriteToggle favorite={row.asset.favorite} size={20} onPress={onToggleFavorite} />
     </View>
   );
 }
 
-function NestedRow({ row, onPress, onToggleFavorite }: RowProps) {
+function NestedRow({
+  row,
+  childCount,
+  open,
+  onPress,
+  onToggleFavorite,
+  onToggleExpanded,
+}: RowProps & { childCount: number; open: boolean; onToggleExpanded: () => void }) {
   const deep = row.depth >= 2;
   return (
     <View style={[styles.nestedRow, { paddingLeft: nestedIndent(row.depth) }]}>
-      <Pressable
-        onPress={onPress}
-        style={styles.rowMain}
-        accessibilityRole="button"
-        accessibilityLabel={row.asset.name}
-      >
+      <View style={styles.rowMain}>
         {deep ? <Icon source="subdirectory-arrow-right" size={14} color={colorsLight.textFaint} /> : null}
-        <Text style={[styles.nestedName, deep ? styles.nestedNameDeep : null]} numberOfLines={2}>
-          {row.asset.name}
-        </Text>
-      </Pressable>
+        <View style={styles.rowBody}>
+          <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={row.asset.name}>
+            <Text style={[styles.nestedName, deep ? styles.nestedNameDeep : null]} numberOfLines={2}>
+              {row.asset.name}
+            </Text>
+          </Pressable>
+          {childCount > 0 ? (
+            <View style={styles.nestedExpand}>
+              <ExpandToggle count={childCount} open={open} onPress={onToggleExpanded} />
+            </View>
+          ) : null}
+        </View>
+      </View>
       <FavoriteToggle favorite={row.asset.favorite} size={18} onPress={onToggleFavorite} />
     </View>
   );
@@ -209,11 +282,23 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
     return raw.map(toAsset).filter((asset): asset is Asset => asset !== null);
   }, [data]);
 
+  const [expandedIds, setExpandedIds] = React.useState<ReadonlySet<string>>(() => new Set());
+
   useFocusEffect(
     React.useCallback(() => {
+      setExpandedIds(new Set());
       refetch();
     }, [refetch]),
   );
+
+  function toggleExpanded(id: string) {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
 
   const [searchQuery, setSearchQuery] = React.useState('');
   const [realmFilter, setRealmFilter] = usePersistedState<RealmFilter>(
@@ -367,35 +452,44 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
             ) : (
               <View style={styles.listGroup}>
                 {toCards(rows).map((card, index) => {
-                  const subtitle = [
-                    rowSubtitle(card.top),
-                    card.nested.length > 0 ? countLabel(card.nested.length, 'component', 'components') : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ');
+                  const topId = card.top.asset.id;
+                  const childCount = directChildCount(card.nested, topId);
+                  const open = expandedIds.has(topId);
+                  const visibleNested = card.nested.filter((row) =>
+                    nestedRowVisible(row, card.nested, topId, expandedIds),
+                  );
                   return (
-                    <View key={card.top.asset.id}>
+                    <View key={topId}>
                       {index > 0 ? <View style={styles.divider} /> : null}
                       <TopRow
                         row={card.top}
-                        subtitle={subtitle}
-                        onPress={() => gotoAsset(card.top.asset.id)}
+                        place={rowSubtitle(card.top)}
+                        childCount={childCount}
+                        open={open}
+                        onPress={() => gotoAsset(topId)}
                         onToggleFavorite={() => toggleFavorite(card.top.asset)}
+                        onToggleExpanded={() => toggleExpanded(topId)}
                       />
-                      {card.nested.length > 0 ? (
+                      {visibleNested.length > 0 ? (
                         <View style={styles.well}>
-                          {card.nested.map((row, nestedIndex) => (
-                            <View key={row.asset.id}>
-                              {nestedIndex > 0 ? (
-                                <View style={[styles.divider, { marginLeft: nestedIndent(row.depth) }]} />
-                              ) : null}
-                              <NestedRow
-                                row={row}
-                                onPress={() => gotoAsset(row.asset.id)}
-                                onToggleFavorite={() => toggleFavorite(row.asset)}
-                              />
-                            </View>
-                          ))}
+                          {visibleNested.map((row, nestedIndex) => {
+                            const nestedChildCount = directChildCount(card.nested, row.asset.id);
+                            return (
+                              <View key={row.asset.id}>
+                                {nestedIndex > 0 ? (
+                                  <View style={[styles.divider, { marginLeft: nestedIndent(row.depth) }]} />
+                                ) : null}
+                                <NestedRow
+                                  row={row}
+                                  childCount={nestedChildCount}
+                                  open={expandedIds.has(row.asset.id)}
+                                  onPress={() => gotoAsset(row.asset.id)}
+                                  onToggleFavorite={() => toggleFavorite(row.asset)}
+                                  onToggleExpanded={() => toggleExpanded(row.asset.id)}
+                                />
+                              </View>
+                            );
+                          })}
                         </View>
                       ) : null}
                     </View>
@@ -547,16 +641,39 @@ const styles = StyleSheet.create({
     letterSpacing: -0.1,
     includeFontPadding: false,
   },
+  subtitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 1,
+  },
   rowSubtitle: {
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 13,
     color: colorsLight.textMuted,
-    marginTop: 1,
     includeFontPadding: false,
   },
+  placeLabel: {
+    flexShrink: 1,
+  },
+  expandToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    flexShrink: 0,
+  },
+  expandLabel: {
+    fontFamily: fontFamily.medium,
+    fontWeight: '500',
+    fontSize: 13,
+    color: colorsLight.primary,
+    includeFontPadding: false,
+  },
+  nestedExpand: {
+    alignSelf: 'flex-start',
+    marginTop: 2,
+  },
   nestedName: {
-    flex: 1,
     minWidth: 0,
     fontFamily: fontFamily.medium,
     fontWeight: '500',
