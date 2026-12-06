@@ -21,15 +21,19 @@ export function NavBar({ title, large = false, leading, trailing, style }: Props
       ]}
     >
       <View style={styles.row}>
-        <View style={styles.side}>{leading}</View>
+        <View style={[styles.side, !large && styles.sideBalanced]}>{leading}</View>
         {!large ? (
-          <Text style={styles.standardTitle} numberOfLines={1}>
-            {title}
-          </Text>
+          <View style={styles.titleSlot}>
+            <Text style={styles.standardTitle} numberOfLines={1}>
+              {title}
+            </Text>
+          </View>
         ) : (
           <View style={styles.flexFiller} />
         )}
-        <View style={[styles.side, styles.sideRight]}>{trailing}</View>
+        <View style={[styles.side, styles.sideRight, !large && styles.sideBalanced]}>
+          {trailing}
+        </View>
       </View>
       {large ? <Text style={styles.largeTitle}>{title}</Text> : null}
     </View>
@@ -41,8 +45,12 @@ type BackButtonProps = { label?: string; onPress?: () => void };
 export function BackButton({ label = 'Back', onPress }: BackButtonProps) {
   return (
     <Pressable hitSlop={8} onPress={onPress} style={styles.backRow}>
-      <Icon source="chevron-left" size={24} color={colorsLight.primary} />
-      <Text style={styles.backLabel}>{label}</Text>
+      <View style={styles.backIcon}>
+        <Icon source="chevron-left" size={24} color={colorsLight.primary} />
+      </View>
+      <Text style={styles.backLabel} numberOfLines={1}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -117,14 +125,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  sideBalanced: {
+    flex: 1,
+    minWidth: 0,
+  },
   sideRight: {
     justifyContent: 'flex-end',
   },
   flexFiller: {
     flex: 1,
   },
+  titleSlot: {
+    flex: 1.6,
+    minWidth: 0,
+    justifyContent: 'center',
+  },
   standardTitle: {
-    flex: 1,
+    width: '100%',
     textAlign: 'center',
     fontFamily: fontFamily.semibold,
     fontWeight: '600',
@@ -142,12 +159,19 @@ const styles = StyleSheet.create({
     marginTop: 6,
     includeFontPadding: false,
   },
+  backIcon: {
+    flexShrink: 0,
+  },
   backRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 2,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   backLabel: {
+    flexShrink: 1,
     fontFamily: fontFamily.medium,
     fontWeight: '500',
     fontSize: 15,
