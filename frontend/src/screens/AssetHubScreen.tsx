@@ -126,18 +126,19 @@ function MaintenanceCard({
         <Text style={[styles.cardMeta, hasProcedures ? null : styles.metaFaint]}>{meta}</Text>
       </View>
       {favorite ? <Icon source="star" size={16} color={colorsLight.primary} /> : null}
-      {/* The card's only add-procedure control, in the same spot whether or not the group is empty. */}
-      <Pressable
-        onPress={() => onOpenProcedure()}
-        hitSlop={8}
-        style={styles.inlineAdd}
-        accessibilityRole="button"
-        accessibilityLabel={addAccessibilityLabel}
-      >
-        <Icon source="plus" size={16} color={colorsLight.primary} />
-      </Pressable>
-      {/* The spacer keeps the add button in the same column as on navigable cards. */}
-      {onOpen ? <Icon source="chevron-right" size={18} color={colorsLight.textFaint} /> : <View style={styles.chevronSpacer} />}
+      {/* Add sits on the trailing edge. A chevron joins it only when the card itself opens. */}
+      <View style={styles.cardTrailing}>
+        <Pressable
+          onPress={() => onOpenProcedure()}
+          hitSlop={8}
+          style={styles.inlineAdd}
+          accessibilityRole="button"
+          accessibilityLabel={addAccessibilityLabel}
+        >
+          <Icon source="plus" size={16} color={colorsLight.primary} />
+        </Pressable>
+        {onOpen ? <Icon source="chevron-right" size={18} color={colorsLight.textFaint} /> : null}
+      </View>
     </>
   );
 
@@ -651,8 +652,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
     includeFontPadding: false,
   },
-  chevronSpacer: {
-    width: 18,
+  cardTrailing: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   well: {
     backgroundColor: colorsLight.bg,
