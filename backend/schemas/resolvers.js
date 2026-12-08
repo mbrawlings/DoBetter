@@ -7,7 +7,9 @@ import giftIdea from './resolvers/giftIdea.js';
 import asset from './resolvers/asset.js';
 import procedure from './resolvers/procedure.js';
 import log from './resolvers/log.js';
+import maintenanceShare from './resolvers/maintenanceShare.js';
 import { isEmailVerified } from '../utils/authHelpers.js';
+import { maintenanceScope } from '../utils/maintenanceScope.js';
 
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -36,6 +38,18 @@ function requireAuth(resolverMap) {
         }
         return fn(parent, args, context, info);
       },
+    ])
+  );
+}
+
+// Asset, procedure, and log resolvers read context.orgId. Pass the household
+// id there while a cabinet is shared, and leave People on the user id.
+function maintenanceResolvers(resolverMap) {
+  return Object.fromEntries(
+    Object.entries(resolverMap).map(([name, fn]) => [
+      name,
+      (parent, args, context, info) =>
+        fn(parent, args, { ...context, orgId: maintenanceScope(context) }, info),
     ])
   );
 }
@@ -78,9 +92,10 @@ const resolvers = {
       ...person.Query,
       ...interaction.Query,
       ...giftIdea.Query,
-      ...asset.Query,
-      ...procedure.Query,
-      ...log.Query,
+      ...maintenanceResolvers(asset.Query),
+      ...maintenanceResolvers(procedure.Query),
+      ...maintenanceResolvers(log.Query),
+      ...maintenanceShare.Query,
     }),
   },
   Mutation: {
@@ -89,9 +104,10 @@ const resolvers = {
       ...person.Mutation,
       ...interaction.Mutation,
       ...giftIdea.Mutation,
-      ...asset.Mutation,
-      ...procedure.Mutation,
-      ...log.Mutation,
+      ...maintenanceResolvers(asset.Mutation),
+      ...maintenanceResolvers(procedure.Mutation),
+      ...maintenanceResolvers(log.Mutation),
+      ...maintenanceShare.Mutation,
     }),
   },
   User: {

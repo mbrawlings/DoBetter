@@ -384,4 +384,44 @@ export const DELETE_LOG_MUTATION = gql`
   }
 `;
 
+export const MAINTENANCE_SHARE_QUERY = gql`
+  query MaintenanceShare {
+    maintenanceShare {
+      member { id name email }
+      outgoingInvite { id email fromName fromEmail hasCabinet }
+      incomingInvite { id email fromName fromEmail hasCabinet }
+    }
+  }
+`;
+
+export const INVITE_MAINTENANCE_MUTATION = gql`
+  mutation InviteMaintenance($email: String!) {
+    inviteMaintenance(email: $email) { id email }
+  }
+`;
+
+export const CANCEL_MAINTENANCE_INVITE_MUTATION = gql`
+  mutation CancelMaintenanceInvite {
+    cancelMaintenanceInvite
+  }
+`;
+
+export const DECLINE_MAINTENANCE_INVITE_MUTATION = gql`
+  mutation DeclineMaintenanceInvite {
+    declineMaintenanceInvite
+  }
+`;
+
+export const ACCEPT_MAINTENANCE_INVITE_MUTATION = gql`
+  mutation AcceptMaintenanceInvite($choice: MaintenanceAcceptChoice!) {
+    acceptMaintenanceInvite(choice: $choice)
+  }
+`;
+
+export const STOP_SHARING_MAINTENANCE_MUTATION = gql`
+  mutation StopSharingMaintenance {
+    stopSharingMaintenance
+  }
+`;
+
 

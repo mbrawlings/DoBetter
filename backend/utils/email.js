@@ -43,3 +43,32 @@ export async function sendVerificationEmail({ to, code }) {
 
   return data;
 }
+
+function escapeHtml(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export async function sendMaintenanceInviteEmail({ to, fromName }) {
+  const resend = getResend();
+  const from = getFromAddress();
+  const who = (fromName || 'Someone').replace(/[\r\n]+/g, ' ').trim() || 'Someone';
+  const text = `${who} invited you to share a maintenance cabinet in DoBetter. Sign in with ${to} and open Maintenance to accept.`;
+
+  const { data, error } = await resend.emails.send({
+    from,
+    to: [to],
+    subject: `${who} invited you to share Maintenance`,
+    text,
+    html: `<p>${escapeHtml(text)}</p>`,
+  });
+
+  if (error) {
+    throw new Error(error.message || 'Failed to send invite email');
+  }
+
+  return data;
+}

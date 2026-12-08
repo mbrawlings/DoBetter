@@ -11,6 +11,7 @@ import resolvers from './schemas/resolvers.js';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { dispatchReminders, startReminderDispatcher } from './utils/dispatchReminders.js';
+import { resolveMaintenanceOrgId } from './utils/maintenanceScope.js';
 
 dotenv.config();
 
@@ -88,7 +89,8 @@ app.use(
       if (!orgId && devBypass) {
         orgId = '000000000000000000000000';
       }
-      return { orgId };
+      const maintenanceOrgId = await resolveMaintenanceOrgId(orgId);
+      return { orgId, maintenanceOrgId };
     },
   })
 );

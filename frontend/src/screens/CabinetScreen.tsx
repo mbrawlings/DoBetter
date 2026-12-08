@@ -12,6 +12,12 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { useMutation, useQuery } from '@apollo/client';
 import { Icon, Text } from 'react-native-paper';
 import ModeSwitch, { AppMode } from '../components/ModeSwitch';
+import {
+  CabinetShareButton,
+  CabinetShareGate,
+  CabinetShareLine,
+  useCabinetShare,
+} from '../components/MaintenanceShare';
 import { ActionFab, NavBar, NavIconAction, PrimaryButton, SectionLabel } from '../components/ui';
 import { ASSETS_QUERY, UPDATE_ASSET_MUTATION } from '../graphql/operations';
 import { usePersistedState } from '../hooks/usePersistedState';
@@ -274,6 +280,7 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
   const { data, loading, error, refetch } = useQuery(ASSETS_QUERY, {
     fetchPolicy: 'cache-and-network',
   });
+  const share = useCabinetShare();
   const [updateAsset] = useMutation(UPDATE_ASSET_MUTATION);
   const pendingIds = React.useRef(new Set<string>());
 
@@ -288,7 +295,8 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
     React.useCallback(() => {
       setExpandedIds(new Set());
       refetch();
-    }, [refetch]),
+      share.refetch();
+    }, [refetch, share.refetch]),
   );
 
   function toggleExpanded(id: string) {
@@ -347,10 +355,69 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
       title="Cabinet"
       large
       trailing={
-        <NavIconAction icon="account-circle-outline" onPress={gotoAccount} accessibilityLabel="Account" />
+        <View style={styles.headerActions}>
+          {share.settled && !share.hideShare ? (
+            <CabinetShareButton onPress={share.openSheet} shared={share.shared} />
+          ) : null}
+          <NavIconAction icon="account-circle-outline" onPress={gotoAccount} accessibilityLabel="Account" />
+        </View>
       }
     />
   );
+
+  if (!share.settled) {
+    return (
+      <View style={styles.screen}>
+        {Header}
+        <ModeSwitch value="maintenance" onChange={onModeChange} />
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={colorsLight.primary} />
+        </View>
+        {share.dialogs}
+      </View>
+    );
+  }
+
+  if (share.failed) {
+    return (
+      <View style={styles.screen}>
+        {Header}
+        <ModeSwitch value="maintenance" onChange={onModeChange} />
+        <View style={[styles.center, { padding: 16 }]}>
+          <Icon source="alert-circle-outline" size={48} color={colorsLight.danger} />
+          <Text style={styles.errorTitle}>Something went wrong</Text>
+          <Text style={styles.errorBody}>{String(share.queryError?.message ?? 'Could not load sharing.')}</Text>
+          <PrimaryButton label="Try again" onPress={() => share.refetch()} style={{ marginTop: 16 }} />
+        </View>
+        {share.dialogs}
+      </View>
+    );
+  }
+
+  if (share.incoming) {
+    return (
+      <View style={styles.screen}>
+        {Header}
+        <ModeSwitch value="maintenance" onChange={onModeChange} />
+        <CabinetShareGate
+          invite={share.incoming}
+          busy={share.busy}
+          error={share.formError}
+          onJoin={() => {
+            void share.onJoin();
+          }}
+          onMerge={() => {
+            void share.onMerge();
+          }}
+          onDelete={share.askDelete}
+          onDecline={() => {
+            void share.onDecline();
+          }}
+        />
+        {share.dialogs}
+      </View>
+    );
+  }
 
   if (error) {
     return (
@@ -362,6 +429,7 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
           <Text style={styles.errorTitle}>Something went wrong</Text>
           <Text style={styles.errorBody}>{String((error as any).message)}</Text>
         </View>
+        {share.dialogs}
       </View>
     );
   }
@@ -374,11 +442,19 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
       <ScrollView
         contentContainerStyle={styles.scroll}
         refreshControl={
-          <RefreshControl refreshing={loading} onRefresh={() => refetch()} tintColor={colorsLight.primary} />
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={() => {
+              refetch();
+              share.refetch();
+            }}
+            tintColor={colorsLight.primary}
+          />
         }
       >
         {Header}
         <ModeSwitch value="maintenance" onChange={onModeChange} />
+        {share.lineLabel ? <CabinetShareLine label={share.lineLabel} onPress={share.openSheet} /> : null}
 
         {!showEmpty ? (
           <>
@@ -507,6 +583,7 @@ export default function CabinetScreen({ onModeChange }: { onModeChange: (mode: A
         accessibilityLabel="Add asset"
         actions={[{ key: 'add', label: 'Add asset', icon: 'plus', onPress: gotoNew }]}
       />
+      {share.dialogs}
     </View>
   );
 }
@@ -530,6 +607,11 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: colorsLight.bg,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   scroll: {
     paddingBottom: 16,

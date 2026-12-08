@@ -7,6 +7,7 @@ import giftIdea from './typeDefs/giftIdea.js';
 import asset from './typeDefs/asset.js';
 import procedure from './typeDefs/procedure.js';
 import log from './typeDefs/log.js';
+import maintenanceShare from './typeDefs/maintenanceShare.js';
 
 const typeDefs = `#graphql
   ${base}
@@ -17,6 +18,7 @@ const typeDefs = `#graphql
   ${asset}
   ${procedure}
   ${log}
+  ${maintenanceShare}
 `;
 
 export default typeDefs;
